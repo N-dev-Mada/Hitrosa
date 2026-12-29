@@ -11,17 +11,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,19 +35,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.data.crypto.CryptoSecurity
+import com.example.data.location.CreditLocationHelper
 import com.example.data.model.Client
 import com.example.data.model.TransactionEntity
-import com.example.ui.theme.CreditRed
-import com.example.ui.theme.PaidGreen
-import com.example.ui.theme.PaidGreenLight
+import com.example.ui.theme.appColors
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -52,9 +56,11 @@ fun ReceiptSuccessDialog(
     transaction: TransactionEntity,
     receiptText: String,
     currency: String = "Ar",
+    shopFacebook: String = "",
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val appColors = MaterialTheme.appColors
     val refCode = CryptoSecurity.generateReferenceCode(transaction.id, transaction.type)
     val numberFormatter = NumberFormat.getNumberInstance(Locale.FRANCE)
     val isCredit = transaction.type == "CREDIT"
@@ -68,7 +74,8 @@ fun ReceiptSuccessDialog(
                     onDismiss()
                 },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isCredit) MaterialTheme.colorScheme.primary else PaidGreen
+                    containerColor = if (isCredit) MaterialTheme.colorScheme.primary else appColors.paidSolid,
+                    contentColor = if (isCredit) MaterialTheme.colorScheme.onPrimary else appColors.onPaidSolid
                 ),
                 shape = RoundedCornerShape(10.dp)
             ) {
@@ -78,7 +85,7 @@ fun ReceiptSuccessDialog(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Partager le reçu", color = Color.White)
+                Text("Partager le reçu")
             }
         },
         dismissButton = {
@@ -92,22 +99,21 @@ fun ReceiptSuccessDialog(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(if (isCredit) MaterialTheme.colorScheme.primaryContainer else PaidGreenLight),
+                        .background(if (isCredit) MaterialTheme.colorScheme.primaryContainer else appColors.paidContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
                         contentDescription = null,
-                        tint = if (isCredit) MaterialTheme.colorScheme.primary else PaidGreen,
+                        tint = if (isCredit) MaterialTheme.colorScheme.primary else appColors.paidText,
                         modifier = Modifier.size(24.dp)
                     )
                 }
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
-                    Text(
-                        text = if (isCredit) "Crédit Scellé !" else "Règlement Enregistré !",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                    HitrosaScreenTitle(
+                        text = if (isCredit) "Crédit Enregistré !" else "Payement Enregistré !",
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "Réf. $refCode",
@@ -119,9 +125,13 @@ fun ReceiptSuccessDialog(
             }
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
-                    text = "L'opération a été enregistrée de manière immuable avec son empreinte cryptographique SHA-256.",
+                    text = "L'opération a été enregistrée dans le carnet client.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -150,6 +160,33 @@ fun ReceiptSuccessDialog(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                        val dateTimeStr = SimpleDateFormat("dd/MM/yyyy • HH:mm", Locale.getDefault())
+                            .format(Date(transaction.dateCredit))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Date & heure :", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = dateTimeStr,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.testTag("receipt_timestamp")
+                            )
+                        }
+                        if (shopFacebook.isNotBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Facebook :", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    shopFacebook,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
 
                         if (isCredit) {
                             Row(
@@ -176,12 +213,12 @@ fun ReceiptSuccessDialog(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("RESTANT DÛ :", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = CreditRed)
+                                Text("RESTANT DÛ :", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = appColors.creditText)
                                 Text(
                                     "${numberFormatter.format(transaction.resteAPayer)} $currency",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = CreditRed
+                                    color = appColors.creditText
                                 )
                             }
                         } else {
@@ -210,12 +247,12 @@ fun ReceiptSuccessDialog(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Montant Réglé :", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = PaidGreen)
+                                Text("Montant Réglé :", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = appColors.paidText)
                                 Text(
                                     "-${numberFormatter.format(transaction.grandTotal)} $currency",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = PaidGreen
+                                    color = appColors.paidText
                                 )
                             }
                             Row(
@@ -226,33 +263,99 @@ fun ReceiptSuccessDialog(
                                     "RESTANT DÛ :",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (transaction.resteAPayer == 0L) PaidGreen else CreditRed
+                                    color = if (transaction.resteAPayer == 0L) appColors.paidText else appColors.creditText
                                 )
                                 Text(
                                     if (transaction.resteAPayer == 0L) "0 $currency (SOLDÉ ✅)" else "${numberFormatter.format(transaction.resteAPayer)} $currency",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (transaction.resteAPayer == 0L) PaidGreen else CreditRed
+                                    color = if (transaction.resteAPayer == 0L) appColors.paidText else appColors.creditText
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = null,
-                                tint = PaidGreen,
-                                modifier = Modifier.size(12.dp)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val lat = transaction.locationLatitude
+                        val lon = transaction.locationLongitude
+                        if (lat != null && lon != null) {
+                            val locSummary = CreditLocationHelper.displayAddressOrFallback(transaction.locationLabel)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Adresse :", style = MaterialTheme.typography.bodySmall)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = locSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("receipt_location_address")
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            CreditLocationMiniMap(
+                                latitude = lat,
+                                longitude = lon,
+                                accuracyMeters = transaction.locationAccuracy,
+                                locationLabel = transaction.locationLabel,
+                                height = 112.dp,
+                                onOpenExternalMap = {
+                                    CreditLocationHelper.openInMaps(context, lat, lon, transaction.locationLabel)
+                                },
+                                testTag = "receipt_location_minimap"
                             )
-                            Text(
-                                text = "Sceau SHA-256 : ${transaction.currentHash.take(16)}...",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = PaidGreen,
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        CreditLocationHelper.copyCoordinates(context, lat, lon)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("receipt_copy_location_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copier les coordonnées",
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Copier", style = MaterialTheme.typography.labelMedium)
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        CreditLocationHelper.openInMaps(context, lat, lon, transaction.locationLabel)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("receipt_open_map_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Map,
+                                        contentDescription = "Ouvrir dans l'application de cartes",
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Carte", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Localisation :", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    text = CreditLocationHelper.statusDisplayText(transaction.locationStatus),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }

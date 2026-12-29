@@ -31,10 +31,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -44,14 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.model.ClientWithBalance
-import com.example.ui.theme.CreditRed
-import com.example.ui.theme.CreditRedContainer
-import com.example.ui.theme.CreditRedLight
-import com.example.ui.theme.PaidGreen
-import com.example.ui.theme.PaidGreenContainer
-import com.example.ui.theme.PaidGreenLight
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberLight
+import com.example.ui.theme.appColors
 import java.io.File
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -68,11 +61,14 @@ fun ClientCard(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val appColors = MaterialTheme.appColors
     val client = clientWithBalance.client
     val solde = clientWithBalance.soldeDu
     val isDebtor = solde > 0
 
-    val formattedSolde = NumberFormat.getNumberInstance(Locale.FRANCE).format(solde)
+    val numberFormatter = remember { NumberFormat.getNumberInstance(Locale.FRANCE) }
+    val dateFormatter = remember { SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()) }
+    val formattedSolde = numberFormatter.format(solde)
 
     ElevatedCard(
         modifier = modifier
@@ -107,7 +103,7 @@ fun ClientCard(
                         .size(50.dp)
                         .clip(CircleShape)
                         .background(
-                            if (isDebtor) CreditRedContainer else PaidGreenContainer
+                            if (isDebtor) appColors.creditContainer else appColors.paidContainer
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -125,7 +121,7 @@ fun ClientCard(
                             text = client.nomComplet.take(1).uppercase(),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = if (isDebtor) CreditRed else PaidGreen
+                            color = if (isDebtor) appColors.creditText else appColors.paidText
                         )
                     }
                 }
@@ -168,7 +164,7 @@ fun ClientCard(
 
                 // Balance Display Block (Aesthetic Tonal Pill)
                 Surface(
-                    color = if (isDebtor) CreditRedContainer else PaidGreenContainer,
+                    color = if (isDebtor) appColors.creditContainer else appColors.paidContainer,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.padding(start = 4.dp)
                 ) {
@@ -180,7 +176,7 @@ fun ClientCard(
                             text = if (isDebtor) "$formattedSolde $currency" else "0 $currency",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.ExtraBold,
-                            color = if (isDebtor) CreditRed else PaidGreen,
+                            color = if (isDebtor) appColors.creditText else appColors.paidText,
                             maxLines = 1
                         )
                         Text(
@@ -188,7 +184,11 @@ fun ClientCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 9.sp,
-                            color = if (isDebtor) CreditRed.copy(alpha = 0.85f) else PaidGreen.copy(alpha = 0.85f)
+                            color = if (isDebtor) {
+                                appColors.onCreditContainer.copy(alpha = 0.85f)
+                            } else {
+                                appColors.onPaidContainer.copy(alpha = 0.85f)
+                            }
                         )
                     }
                 }
@@ -196,8 +196,8 @@ fun ClientCard(
 
             // Chips Row: Badges, warnings, status
             val hasChips = clientWithBalance.isOverdue || clientWithBalance.isOverLimit ||
-                    !client.cin.isNullOrBlank() || !client.empreinteUri.isNullOrBlank() ||
-                    clientWithBalance.derniereOperation != null
+                    !client.matricule.isNullOrBlank() || !client.cin.isNullOrBlank() ||
+                    !client.empreinteUri.isNullOrBlank() || clientWithBalance.derniereOperation != null
 
             if (hasChips) {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -206,9 +206,24 @@ fun ClientCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (!client.matricule.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "Mat. ${client.matricule}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
                     if (clientWithBalance.isOverdue) {
                         Surface(
-                            color = CreditRedLight,
+                            color = appColors.creditBadge,
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Row(
@@ -218,14 +233,14 @@ fun ClientCard(
                                 Icon(
                                     imageVector = Icons.Default.Warning,
                                     contentDescription = null,
-                                    tint = CreditRed,
+                                    tint = appColors.onCreditBadge,
                                     modifier = Modifier.size(11.dp)
                                 )
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = "En retard",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = CreditRed,
+                                    color = appColors.onCreditBadge,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -234,7 +249,7 @@ fun ClientCard(
 
                     if (clientWithBalance.isOverLimit) {
                         Surface(
-                            color = WarningAmberLight,
+                            color = appColors.warningContainer,
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Row(
@@ -244,14 +259,16 @@ fun ClientCard(
                                 Text(
                                     text = "Plafond dépassé",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = WarningAmber,
+                                    color = appColors.onWarningContainer,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         }
                     }
 
-                    if (!client.cin.isNullOrBlank()) {
+                    val hasCinDocs = !client.cin.isNullOrBlank() ||
+                        (!client.photoCinUri.isNullOrBlank() && !client.photoCinVersoUri.isNullOrBlank())
+                    if (hasCinDocs) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(6.dp)
@@ -288,7 +305,7 @@ fun ClientCard(
                                 Icon(
                                     imageVector = Icons.Default.Fingerprint,
                                     contentDescription = "Empreinte",
-                                    tint = PaidGreen,
+                                    tint = appColors.paidText,
                                     modifier = Modifier.size(11.dp)
                                 )
                                 Spacer(modifier = Modifier.width(3.dp))
@@ -302,7 +319,7 @@ fun ClientCard(
                     }
 
                     clientWithBalance.derniereOperation?.let { lastOp ->
-                        val dateFormatted = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(lastOp))
+                        val dateFormatted = dateFormatter.format(Date(lastOp))
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             shape = RoundedCornerShape(6.dp)

@@ -78,6 +78,7 @@ dependencies {
   implementation(libs.androidx.appcompat)
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.core.ktx)
+  implementation(libs.androidx.core.splashscreen)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
@@ -98,8 +99,13 @@ dependencies {
   // User Preferences (DataStore)
   implementation(libs.androidx.datastore.preferences)
 
-  // Biometrics & Security
+  // Native Biometrics & Independent Face Recognition (CameraX + ML Kit)
   implementation(libs.androidx.biometric)
+  implementation(libs.androidx.camera.core)
+  implementation(libs.androidx.camera.camera2)
+  implementation(libs.androidx.camera.lifecycle)
+  implementation(libs.androidx.camera.view)
+  implementation(libs.mlkit.face.detection)
 
   // Image Loading & Coil
   implementation(libs.coil.compose)

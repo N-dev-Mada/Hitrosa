@@ -23,7 +23,7 @@ interface ClientDao {
     @Query("SELECT * FROM clients WHERE cin = :cin LIMIT 1")
     suspend fun getClientByCin(cin: String): Client?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertClient(client: Client)
 
     @Update

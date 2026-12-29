@@ -58,6 +58,18 @@ data class TransactionEntity(
     val emissaireConfirmation: String? = null,
     @ColumnInfo(name = "emissaire_photo_uri")
     val emissairePhotoUri: String? = null,
+    @ColumnInfo(name = "location_latitude")
+    val locationLatitude: Double? = null,
+    @ColumnInfo(name = "location_longitude")
+    val locationLongitude: Double? = null,
+    @ColumnInfo(name = "location_accuracy")
+    val locationAccuracy: Float? = null,
+    @ColumnInfo(name = "location_captured_at")
+    val locationCapturedAt: Long? = null,
+    @ColumnInfo(name = "location_label")
+    val locationLabel: String? = null,
+    @ColumnInfo(name = "location_status")
+    val locationStatus: String? = null,
     @ColumnInfo(name = "created_at")
     val createdAt: Long = System.currentTimeMillis()
 )

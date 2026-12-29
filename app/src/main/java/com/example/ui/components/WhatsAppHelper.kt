@@ -2,8 +2,8 @@ package com.example.ui.components
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
+import androidx.core.net.toUri
 
 object WhatsAppHelper {
 
@@ -22,7 +22,9 @@ object WhatsAppHelper {
                 putExtra(Intent.EXTRA_TEXT, message)
             }
             val chooser = Intent.createChooser(sendIntent, title)
-            chooser.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            if (context !is android.app.Activity) {
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
             context.startActivity(chooser)
         } catch (e: Exception) {
             Toast.makeText(context, "Impossible de partager", Toast.LENGTH_SHORT).show()
@@ -32,11 +34,15 @@ object WhatsAppHelper {
     fun makePhoneCall(context: Context, phoneNumber: String?) {
         val cleanPhone = phoneNumber?.replace(Regex("[^0-9+]"), "")
         if (!cleanPhone.isNullOrBlank()) {
-            val intent = Intent(Intent.ACTION_DIAL).apply {
-                data = Uri.parse("tel:$cleanPhone")
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            try {
+                val intent = Intent(Intent.ACTION_DIAL).apply {
+                    data = "tel:$cleanPhone".toUri()
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(intent)
+            } catch (e: Exception) {
+                Toast.makeText(context, "Aucune application téléphone disponible", Toast.LENGTH_SHORT).show()
             }
-            context.startActivity(intent)
         } else {
             Toast.makeText(context, "Numéro de téléphone non renseigné", Toast.LENGTH_SHORT).show()
         }

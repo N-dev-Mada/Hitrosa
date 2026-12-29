@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.core.graphics.scale
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -37,7 +38,7 @@ object ImageHelper {
             newWidth = (maxDim * ratio).toInt()
         }
 
-        return Bitmap.createScaledBitmap(bitmap, newWidth, newHeight, true)
+        return bitmap.scale(newWidth, newHeight)
     }
 
     /**
@@ -119,6 +120,80 @@ object ImageHelper {
         } catch (e: Exception) {
             e.printStackTrace()
             null
+        }
+    }
+
+    fun decodeBitmapFromFile(filePath: String, maxDim: Int = MAX_DIMENSION): Bitmap? {
+        return try {
+            val file = File(filePath)
+            if (!file.exists()) return null
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            var sampleSize = 1
+            while (bounds.outWidth / (sampleSize * 2) >= maxDim &&
+                bounds.outHeight / (sampleSize * 2) >= maxDim
+            ) {
+                sampleSize *= 2
+            }
+
+            val decodeOptions = BitmapFactory.Options().apply {
+                inJustDecodeBounds = false
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOptions) ?: return null
+            val rotated = applyExifOrientation(file.absolutePath, decoded)
+            val scaled = downscaleBitmap(rotated, maxDim)
+            if (scaled != rotated) {
+                rotated.recycle()
+            }
+            scaled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun decodeBitmapFromUri(context: Context, uri: Uri, maxDim: Int = MAX_DIMENSION): Bitmap? {
+        return try {
+            val tempFile = File.createTempFile("decode_tmp_", ".jpg", context.cacheDir)
+            try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        input.copyTo(output)
+                    }
+                } ?: return null
+                decodeBitmapFromFile(tempFile.absolutePath, maxDim)
+            } finally {
+                runCatching { tempFile.delete() }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyExifOrientation(filePath: String, bitmap: Bitmap): Bitmap {
+        return try {
+            val exif = android.media.ExifInterface(filePath)
+            val orientation = exif.getAttributeInt(
+                android.media.ExifInterface.TAG_ORIENTATION,
+                android.media.ExifInterface.ORIENTATION_NORMAL
+            )
+            val matrix = android.graphics.Matrix()
+            when (orientation) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+                android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+                else -> return bitmap
+            }
+            val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (transformed != bitmap) bitmap.recycle()
+            transformed
+        } catch (_: Exception) {
+            bitmap
         }
     }
 }

@@ -8,21 +8,28 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,21 +42,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pin
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,7 +71,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -72,7 +79,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,31 +90,47 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.security.BiometricAuthHelper
+import com.example.data.security.BiometricAvailability
+import com.example.data.util.MadagascarPhoneFormatter
+import com.example.ui.components.FaceScannerDialog
+import com.example.ui.components.FaceScannerMode
+import com.example.ui.components.HitrosaScreenTitle
 import com.example.ui.components.ImageHelper
-import com.example.ui.theme.CreditRed
-import com.example.ui.theme.CreditRedContainer
-import com.example.ui.theme.PaidGreen
-import com.example.ui.theme.PaidGreenContainer
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberLight
+import com.example.ui.theme.appColors
 import com.example.ui.viewmodel.CarnetViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -120,30 +146,68 @@ fun SettingsScreen(
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val appColors = MaterialTheme.appColors
 
     val shopName by viewModel.shopName.collectAsStateWithLifecycle()
-    val currency by viewModel.currency.collectAsStateWithLifecycle()
     val shopPhone by viewModel.shopPhone.collectAsStateWithLifecycle()
+    val shopFacebook by viewModel.shopFacebook.collectAsStateWithLifecycle()
     val shopLogoUri by viewModel.shopLogoUri.collectAsStateWithLifecycle()
 
     val isPinEnabled by viewModel.isSecurityPinEnabled.collectAsStateWithLifecycle()
-    val securityPin by viewModel.securityPin.collectAsStateWithLifecycle()
-    val isBiometricEnabled by viewModel.isBiometricEnabled.collectAsStateWithLifecycle()
+    val isPinConfigured by viewModel.isPinConfigured.collectAsStateWithLifecycle()
+    val pinLength by viewModel.pinLength.collectAsStateWithLifecycle()
+    val isFingerprintEnabled by viewModel.isFingerprintEnabled.collectAsStateWithLifecycle()
+    val isFaceAuthEnabled by viewModel.isFaceAuthEnabled.collectAsStateWithLifecycle()
+    val isFaceConfigured by viewModel.isFaceConfigured.collectAsStateWithLifecycle()
+    val isCinRequired by viewModel.isCinRequired.collectAsStateWithLifecycle()
+
+    var biometricAvailability by remember {
+        mutableStateOf(BiometricAuthHelper.checkAvailability(context))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                biometricAvailability = BiometricAuthHelper.checkAvailability(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val auditReport by viewModel.auditReport.collectAsStateWithLifecycle()
-    val isAuditing by viewModel.isAuditing.collectAsStateWithLifecycle()
+    val darkModePref by viewModel.isDarkMode.collectAsStateWithLifecycle()
+    val isDarkTheme = darkModePref ?: isSystemInDarkTheme()
 
     var editShopName by remember(shopName) { mutableStateOf(shopName) }
-    var editCurrency by remember(currency) { mutableStateOf(currency) }
-    var editShopPhone by remember(shopPhone) { mutableStateOf(shopPhone) }
+    val formattedInitialPhone = remember(shopPhone) {
+        MadagascarPhoneFormatter.formatPhoneInput(shopPhone)
+    }
+    var editShopPhoneField by remember(shopPhone) {
+        mutableStateOf(
+            TextFieldValue(
+                text = formattedInitialPhone,
+                selection = TextRange(formattedInitialPhone.length)
+            )
+        )
+    }
+    var editShopFacebook by remember(shopFacebook) { mutableStateOf(shopFacebook) }
+
+    val hasFrontCamera = remember(context) {
+        context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_FRONT) ||
+            context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)
+    }
 
     // Dialog state for modifying PIN
     var showPinDialog by remember { mutableStateOf(false) }
     var newPinInput by remember { mutableStateOf("") }
     var confirmPinInput by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf<String?>(null) }
+
+    // Dialog state for independent Hitrosa Face enrollment
+    var showFaceEnrollDialog by remember { mutableStateOf(false) }
 
     // Dialog state for purging data
     var showPurgeConfirmDialog by remember { mutableStateOf(false) }
@@ -154,10 +218,14 @@ fun SettingsScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            val savedPath = ImageHelper.saveUriToFile(context, uri, "shop_logo")
-            if (savedPath != null) {
-                viewModel.updateShopLogo(savedPath)
-                Toast.makeText(context, "Logo du commerce mis à jour !", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val savedPath = withContext(Dispatchers.IO) {
+                    ImageHelper.saveUriToFile(context, uri, "shop_logo")
+                }
+                if (savedPath != null) {
+                    viewModel.updateShopLogo(savedPath)
+                    Toast.makeText(context, "Logo du commerce mis à jour !", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -167,10 +235,9 @@ fun SettingsScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = "Paramètres & Sécurité",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                    HitrosaScreenTitle(
+                        text = "Paramètres",
+                        modifier = Modifier.testTag("settings_header_title")
                     )
                 },
                 navigationIcon = {
@@ -178,6 +245,25 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Retour"
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.setDarkMode(!isDarkTheme)
+                        },
+                        modifier = Modifier.testTag("theme_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isDarkTheme) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
+                            contentDescription = if (isDarkTheme) {
+                                "Mode sombre activé, basculer vers le mode clair"
+                            } else {
+                                "Mode clair activé, basculer vers le mode sombre"
+                            },
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },
@@ -191,7 +277,8 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .testTag("settings_lazy_column"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -206,62 +293,30 @@ fun SettingsScreen(
                     elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.5.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Store,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "PARAMÈTRES DU COMMERCE",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = "Identité de votre établissement sur les reçus",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 12.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant
+                        SettingsSectionHeader(
+                            icon = Icons.Outlined.Info,
+                            title = "Informations"
                         )
 
-                        // Logo du commerce row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
+                        // Logo du commerce centré + statut aligné juste en dessous
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Box(
+                            IconButton(
+                                onClick = {
+                                    logoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
                                 modifier = Modifier
-                                    .size(64.dp)
+                                    .size(68.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.surfaceContainer)
                                     .border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                                    .clickable {
-                                        logoPickerLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    },
-                                contentAlignment = Alignment.Center
+                                    .testTag("shop_logo_picker_button")
                             ) {
                                 if (!shopLogoUri.isNullOrBlank() && File(shopLogoUri!!).exists()) {
                                     AsyncImage(
@@ -273,42 +328,21 @@ fun SettingsScreen(
                                 } else {
                                     Icon(
                                         imageVector = Icons.Default.AddPhotoAlternate,
-                                        contentDescription = "Ajouter un logo",
+                                        contentDescription = "Choisir le logo de la boutique",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(28.dp)
                                     )
                                 }
                             }
 
-                            Spacer(modifier = Modifier.width(14.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
 
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Logo de la boutique",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (!shopLogoUri.isNullOrBlank()) "Logo enregistré" else "Aucun logo défini",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                TextButton(
-                                    onClick = {
-                                        logoPickerLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    },
-                                    contentPadding = PaddingValues(0.dp)
-                                ) {
-                                    Text(
-                                        text = if (!shopLogoUri.isNullOrBlank()) "Changer le logo" else "+ Choisir une image",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
+                            Text(
+                                text = if (!shopLogoUri.isNullOrBlank() && File(shopLogoUri!!).exists()) "Logo enregistré" else "Aucun logo défini",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))
@@ -316,37 +350,57 @@ fun SettingsScreen(
                         OutlinedTextField(
                             value = editShopName,
                             onValueChange = { editShopName = it },
-                            label = { Text("Nom de la boutique / Commerce *") },
+                            label = { Text("Nom") },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("shop_name_input")
                         )
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = editCurrency,
-                                onValueChange = { editCurrency = it },
-                                label = { Text("Devise (ex: Ar)") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
-                            )
+                        val detectedOperator = MadagascarPhoneFormatter.detectOperator(editShopPhoneField.text)
+                        OutlinedTextField(
+                            value = editShopPhoneField,
+                            onValueChange = { incoming ->
+                                val formatted = MadagascarPhoneFormatter.formatPhoneInput(
+                                    rawInput = incoming.text,
+                                    previousFormatted = editShopPhoneField.text
+                                )
+                                editShopPhoneField = TextFieldValue(
+                                    text = formatted,
+                                    selection = TextRange(formatted.length)
+                                )
+                            },
+                            label = { Text("Téléphone") },
+                            placeholder = { Text("+261 38 70 233 67") },
+                            supportingText = if (detectedOperator != null) {
+                                {
+                                    Text(text = "Format Madagascar • Opérateur : $detectedOperator")
+                                }
+                            } else null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("shop_phone_input")
+                        )
 
-                            OutlinedTextField(
-                                value = editShopPhone,
-                                onValueChange = { editShopPhone = it },
-                                label = { Text("Téléphone commerce") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1.5f)
-                            )
-                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        OutlinedTextField(
+                            value = editShopFacebook,
+                            onValueChange = { editShopFacebook = it },
+                            label = { Text("Facebook") },
+                            placeholder = { Text("ex: fb.com/maboutique") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("shop_facebook_input")
+                        )
 
                         Spacer(modifier = Modifier.height(14.dp))
 
@@ -355,8 +409,8 @@ fun SettingsScreen(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 viewModel.updateSettings(
                                     name = editShopName.trim(),
-                                    curr = editCurrency.trim().ifBlank { "Ar" },
-                                    phone = editShopPhone.trim()
+                                    phone = editShopPhoneField.text.trim(),
+                                    facebook = editShopFacebook.trim()
                                 )
                                 Toast.makeText(context, "Paramètres du commerce enregistrés !", Toast.LENGTH_SHORT).show()
                             },
@@ -367,12 +421,60 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Enregistrer les modifications")
                         }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Badge,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "Numéro CIN",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            Switch(
+                                checked = isCinRequired,
+                                onCheckedChange = { required ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.setCinRequired(required)
+                                    Toast.makeText(
+                                        context,
+                                        if (required) "CIN obligatoire activé" else "CIN facultatif",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                modifier = Modifier.testTag("settings_cin_required_switch"),
+                                colors = SwitchDefaults.colors(
+                                    checkedTrackColor = appColors.paidSolid,
+                                    checkedThumbColor = appColors.onPaidSolid
+                                )
+                            )
+                        }
                     }
                 }
             }
 
             // ==================================================================
-            // SECTION 2 : VERROUILLAGE & ACCÈS SÉCURISÉ
+            // SECTION 2 : SÉCURITÉ
             // ==================================================================
             item {
                 ElevatedCard(
@@ -382,46 +484,12 @@ fun SettingsScreen(
                     elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.5.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(PaidGreenContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Security,
-                                    contentDescription = null,
-                                    tint = PaidGreen,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "VERROUILLAGE & ACCÈS SÉCURISÉ",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PaidGreen
-                                )
-                                Text(
-                                    text = "Protection des données financières de caisse",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 12.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant
+                        SettingsSectionHeader(
+                            icon = Icons.Outlined.Shield,
+                            title = "Sécurité"
                         )
 
-                        // Protection par code PIN (4 chiffres)
+                        // Protection par code PIN (4 à 6 chiffres)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -440,14 +508,9 @@ fun SettingsScreen(
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = "Protection par Code PIN (4 chiffres)",
+                                        text = "Protection par Code PIN",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = if (securityPin.length == 4) "Code configuré (••••)" else "Aucun code configuré",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -456,21 +519,25 @@ fun SettingsScreen(
                                 checked = isPinEnabled,
                                 onCheckedChange = { enable ->
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (enable && securityPin.length != 4) {
+                                    if (enable && !isPinConfigured) {
+                                        newPinInput = ""
+                                        confirmPinInput = ""
+                                        pinError = null
                                         showPinDialog = true
                                     } else {
                                         viewModel.toggleSecurityPinEnabled(enable)
                                     }
                                 },
+                                modifier = Modifier.testTag("settings_pin_switch"),
                                 colors = SwitchDefaults.colors(
-                                    checkedTrackColor = PaidGreen,
-                                    checkedThumbColor = Color.White
+                                    checkedTrackColor = appColors.paidSolid,
+                                    checkedThumbColor = appColors.onPaidSolid
                                 )
                             )
                         }
 
                         // Bouton modifier le code PIN
-                        if (isPinEnabled || securityPin.isNotEmpty()) {
+                        if (isPinEnabled || isPinConfigured) {
                             Spacer(modifier = Modifier.height(6.dp))
                             OutlinedButton(
                                 onClick = {
@@ -481,19 +548,47 @@ fun SettingsScreen(
                                     showPinDialog = true
                                 },
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_pin_edit_button")
                             ) {
                                 Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (securityPin.length == 4) "Modifier le code PIN" else "Définir le code PIN")
+                                Text(if (isPinConfigured) "Modifier le code PIN" else "Définir le code PIN")
                             }
                         }
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        // Authentification Biométrique
+                        // Option 1 : Empreinte digitale native du système Android
+                        val fingerprintReady = biometricAvailability == BiometricAvailability.AVAILABLE
+                        val fingerprintSubtitle = when {
+                            biometricAvailability == BiometricAvailability.NO_HARDWARE ->
+                                "Aucun capteur d'empreinte détecté sur cet appareil"
+                            biometricAvailability == BiometricAvailability.NONE_ENROLLED ->
+                                "Aucune empreinte enregistrée dans les paramètres du téléphone"
+                            biometricAvailability == BiometricAvailability.UNAVAILABLE ->
+                                "Capteur biométrique indisponible actuellement"
+                            !isPinConfigured ->
+                                "Définissez d'abord un code PIN (4 à 6 chiffres)"
+                            !isPinEnabled ->
+                                "Activez d'abord la protection par Code PIN"
+                            isFingerprintEnabled ->
+                                "Activée • Empreintes enregistrées du téléphone"
+                            else ->
+                                "Utiliser l'empreinte du téléphone pour déverrouiller"
+                        }
+                        val fingerprintSubtitleColor = when {
+                            !fingerprintReady || !isPinConfigured || !isPinEnabled -> appColors.warningText
+                            isFingerprintEnabled -> appColors.paidText
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .padding(vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -504,35 +599,220 @@ fun SettingsScreen(
                                 Icon(
                                     imageVector = Icons.Default.Fingerprint,
                                     contentDescription = null,
-                                    tint = PaidGreen,
+                                    tint = if (isFingerprintEnabled && fingerprintReady && isPinEnabled) appColors.paidText else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(22.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = "Authentification Biométrique",
+                                        text = "Empreinte digitale",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "Déverrouillage par empreinte / visage",
+                                        text = fingerprintSubtitle,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = fingerprintSubtitleColor
                                     )
                                 }
                             }
 
                             Switch(
-                                checked = isBiometricEnabled,
-                                onCheckedChange = {
+                                checked = isFingerprintEnabled && isPinConfigured && isPinEnabled && fingerprintReady,
+                                onCheckedChange = { enable ->
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.toggleBiometricEnabled(it)
+                                    if (!enable) {
+                                        viewModel.toggleFingerprintEnabled(false)
+                                        Toast.makeText(context, "Empreinte digitale désactivée", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        when {
+                                            biometricAvailability == BiometricAvailability.NO_HARDWARE ||
+                                                biometricAvailability == BiometricAvailability.UNAVAILABLE -> {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Aucun capteur d'empreinte disponible sur cet appareil.",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                            biometricAvailability == BiometricAvailability.NONE_ENROLLED -> {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Ajoutez d'abord une empreinte dans les paramètres de votre téléphone.",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                            !isPinConfigured -> {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Définissez d'abord un code PIN (4 à 6 chiffres).",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                newPinInput = ""
+                                                confirmPinInput = ""
+                                                pinError = null
+                                                showPinDialog = true
+                                            }
+                                            !isPinEnabled -> {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Activez d'abord la protection par Code PIN ci-dessus.",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                            else -> {
+                                                val host = context as? FragmentActivity
+                                                if (host != null) {
+                                                    BiometricAuthHelper.authenticate(
+                                                        activity = host,
+                                                        title = "Activer l'empreinte digitale",
+                                                        subtitle = "Confirmez avec l'empreinte enregistrée sur ce téléphone",
+                                                        negativeButtonText = "Annuler",
+                                                        onSuccess = {
+                                                            viewModel.toggleFingerprintEnabled(true)
+                                                            Toast.makeText(context, "Déverrouillage par empreinte activé !", Toast.LENGTH_SHORT).show()
+                                                        },
+                                                        onError = { msg ->
+                                                            if (msg.isNotBlank()) {
+                                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                    )
+                                                } else {
+                                                    viewModel.toggleFingerprintEnabled(true)
+                                                }
+                                            }
+                                        }
+                                    }
                                 },
+                                modifier = Modifier.testTag("fingerprint_switch"),
                                 colors = SwitchDefaults.colors(
-                                    checkedTrackColor = PaidGreen,
-                                    checkedThumbColor = Color.White
+                                    checkedTrackColor = appColors.paidSolid,
+                                    checkedThumbColor = appColors.onPaidSolid
                                 )
                             )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Option 2 : Reconnaissance faciale indépendante Hitrosa (CameraX + ML Kit)
+                        val faceSubtitle = when {
+                            !hasFrontCamera ->
+                                "Aucune caméra disponible sur cet appareil"
+                            !isPinConfigured ->
+                                "Définissez d'abord un code PIN (4 à 6 chiffres)"
+                            !isPinEnabled ->
+                                "Activez d'abord la protection par Code PIN"
+                            isFaceAuthEnabled && isFaceConfigured ->
+                                "Activée • Profil facial Hitrosa indépendant"
+                            isFaceConfigured ->
+                                "Profil enregistré dans Hitrosa (désactivé)"
+                            else ->
+                                "Indépendante du téléphone • Enregistrer votre visage"
+                        }
+                        val faceSubtitleColor = when {
+                            !hasFrontCamera || !isPinConfigured || !isPinEnabled -> appColors.warningText
+                            isFaceAuthEnabled && isFaceConfigured -> appColors.paidText
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Face,
+                                    contentDescription = null,
+                                    tint = if (isFaceAuthEnabled && isFaceConfigured && isPinEnabled) appColors.paidText else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "Reconnaissance faciale",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = faceSubtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = faceSubtitleColor
+                                    )
+                                }
+                            }
+
+                            Switch(
+                                checked = isFaceAuthEnabled && isFaceConfigured && isPinConfigured && isPinEnabled,
+                                onCheckedChange = { enable ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (!enable) {
+                                        viewModel.toggleFaceAuthEnabled(false)
+                                        Toast.makeText(context, "Reconnaissance faciale désactivée", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        when {
+                                            !hasFrontCamera -> {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Aucune caméra frontale disponible pour la reconnaissance faciale.",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                            !isPinConfigured -> {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Définissez d'abord un code PIN (4 à 6 chiffres).",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                newPinInput = ""
+                                                confirmPinInput = ""
+                                                pinError = null
+                                                showPinDialog = true
+                                            }
+                                            !isPinEnabled -> {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Activez d'abord la protection par Code PIN ci-dessus.",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                            isFaceConfigured -> {
+                                                viewModel.toggleFaceAuthEnabled(true)
+                                                Toast.makeText(context, "Reconnaissance faciale Hitrosa activée !", Toast.LENGTH_SHORT).show()
+                                            }
+                                            else -> {
+                                                showFaceEnrollDialog = true
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("face_auth_switch"),
+                                colors = SwitchDefaults.colors(
+                                    checkedTrackColor = appColors.paidSolid,
+                                    checkedThumbColor = appColors.onPaidSolid
+                                )
+                            )
+                        }
+
+                        if (isPinConfigured && isPinEnabled && hasFrontCamera) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showFaceEnrollDialog = true
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("enroll_face_button")
+                            ) {
+                                Icon(Icons.Default.Face, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (isFaceConfigured) "Ré-enregistrer mon visage Hitrosa" else "Enregistrer mon visage Hitrosa")
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(14.dp))
@@ -544,6 +824,7 @@ fun SettingsScreen(
                                 viewModel.lockApp()
                                 Toast.makeText(context, "Application verrouillée !", Toast.LENGTH_SHORT).show()
                             },
+                            enabled = isPinEnabled && isPinConfigured,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.outlinedButtonColors(
@@ -552,14 +833,17 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Verrouiller l'application maintenant")
+                            Text(
+                                if (isPinEnabled && isPinConfigured) "Verrouiller l'application maintenant"
+                                else "Activez un code PIN pour verrouiller"
+                            )
                         }
                     }
                 }
             }
 
             // ==================================================================
-            // SECTION 3 : SAUVEGARDE & EXPORT DU REGISTRE
+            // SECTION 3 : SAUVEGARDE
             // ==================================================================
             item {
                 ElevatedCard(
@@ -569,49 +853,15 @@ fun SettingsScreen(
                     elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.5.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.secondaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Download,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "SAUVEGARDE & EXPORT DU REGISTRE",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                                Text(
-                                    text = "Export certifié et contrôle d'intégrité cryptographique",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 12.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant
+                        SettingsSectionHeader(
+                            icon = Icons.Outlined.Storage,
+                            title = "Données"
                         )
 
-                        // Blockchain integrity audit pill
+                        // Statut de scellement (lecture seule, bouton Vérifier supprimé)
                         val isValid = auditReport?.isChainValid ?: true
                         Surface(
-                            color = if (isValid) PaidGreenContainer else CreditRedContainer,
+                            color = if (isValid) appColors.paidContainer else appColors.creditContainer,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -619,49 +869,27 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = if (isValid) Icons.Default.CheckCircle else Icons.Default.Warning,
-                                            contentDescription = null,
-                                            tint = if (isValid) PaidGreen else CreditRed,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (isValid) "Registre Scellé & Intègre (SHA-256)" else "Alerte : Altération Détectée !",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isValid) PaidGreen else CreditRed
-                                        )
-                                    }
+                                Icon(
+                                    imageVector = if (isValid) Icons.Default.CheckCircle else Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = if (isValid) appColors.paidText else appColors.creditText,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
                                     Text(
-                                        text = "${auditReport?.totalBlocks ?: 0} blocs scellés vérifiés",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(top = 2.dp)
+                                        text = if (isValid) "Intégrité du registre vérifiée" else "Alerte : Altération détectée",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isValid) appColors.onPaidContainer else appColors.onCreditContainer
                                     )
-                                }
-
-                                OutlinedButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.refreshAudit()
-                                    },
-                                    shape = RoundedCornerShape(8.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(34.dp)
-                                ) {
-                                    if (isAuditing) {
-                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                    } else {
-                                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Vérifier", style = MaterialTheme.typography.labelSmall)
-                                    }
+                                    Text(
+                                        text = "${auditReport?.totalBlocks ?: 0} blocs enregistrés",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
@@ -675,10 +903,13 @@ fun SettingsScreen(
                                 scope.launch {
                                     try {
                                         val jsonString = viewModel.exportLedgerJson()
-                                        val fileName = "Hitrosa_Backup_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())}.json"
-                                        val file = File(context.filesDir, fileName)
-                                        FileOutputStream(file).use { out ->
-                                            out.write(jsonString.toByteArray(Charsets.UTF_8))
+                                        val file = withContext(Dispatchers.IO) {
+                                            val fileName = "Hitrosa_Backup_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())}.json"
+                                            val outFile = File(context.filesDir, fileName)
+                                            FileOutputStream(outFile).use { out ->
+                                                out.write(jsonString.toByteArray(Charsets.UTF_8))
+                                            }
+                                            outFile
                                         }
 
                                         val contentUri = FileProvider.getUriForFile(
@@ -708,38 +939,7 @@ fun SettingsScreen(
                             Text("Exporter la Sauvegarde (JSON)")
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Bouton Partager le rapport d'audit
-                        OutlinedButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                scope.launch {
-                                    val report = auditReport
-                                    val text = """
-                                        📋 RAPPORT DE SÉCURITÉ - HITROSA
-                                        Boutique : $shopName
-                                        Devise : $currency
-                                        Total Opérations Scellées : ${report?.totalBlocks ?: 0}
-                                        État de la Blockchain : ${if (report?.isChainValid == true) "✅ 100% INTÈGRE & SCELLÉ" else "❌ ATTENTION CORRUPTION"}
-                                        Chaîne SHA-256 conforme et vérifiée.
-                                    """.trimIndent()
-                                    val intent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, text)
-                                    }
-                                    context.startActivity(Intent.createChooser(intent, "Partager le rapport"))
-                                }
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Partager l'État du Registre (WhatsApp / SMS)")
-                        }
-
-                        // Vider et Réinitialiser le registre (Demande utilisateur : base vide)
+                        // Zone de réinitialisation complète
                         Spacer(modifier = Modifier.height(16.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Spacer(modifier = Modifier.height(12.dp))
@@ -748,7 +948,7 @@ fun SettingsScreen(
                             text = "ZONE DE RÉINITIALISATION",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = CreditRed
+                            color = appColors.creditText
                         )
 
                         Spacer(modifier = Modifier.height(6.dp))
@@ -760,129 +960,182 @@ fun SettingsScreen(
                             },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = CreditRed
+                                contentColor = appColors.creditText
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("clear_all_data_button")
                         ) {
                             Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Purger & Vider Tout le Registre", fontWeight = FontWeight.Bold)
+                            Text("Effacer les données", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
 
-            // 4. À Propos & Développeur (N-dev-Mada)
+            // ==================================================================
+            // SECTION 4 : CRÉATEUR (Design créatif et minimaliste)
+            // ==================================================================
             item {
                 ElevatedCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Code,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "À PROPOS DU CRÉATEUR",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = "Développé avec passion pour Madagascar 🇲🇬",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                    val openCreatorGithub: () -> Unit = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val intent = Intent(Intent.ACTION_VIEW, "https://github.com/N-dev-Mada".toUri())
+                        try {
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
+                            Toast.makeText(
+                                context,
+                                "Impossible d'ouvrir le navigateur : https://github.com/N-dev-Mada",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
+                    }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                    val avatarInteraction = remember { MutableInteractionSource() }
+                    val avatarPressed by avatarInteraction.collectIsPressedAsState()
+                    val avatarHovered by avatarInteraction.collectIsHoveredAsState()
+                    val avatarScale by animateFloatAsState(
+                        targetValue = when {
+                            avatarPressed -> 0.94f
+                            avatarHovered -> 1.05f
+                            else -> 1f
+                        },
+                        animationSpec = tween(durationMillis = 120),
+                        label = "CreatorAvatarScale"
+                    )
 
-                        // GitHub Profile Button
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(14.dp),
+                    val nameInteraction = remember { MutableInteractionSource() }
+                    val namePressed by nameInteraction.collectIsPressedAsState()
+                    val nameHovered by nameInteraction.collectIsHoveredAsState()
+                    val nameScale by animateFloatAsState(
+                        targetValue = when {
+                            namePressed -> 0.96f
+                            nameHovered -> 1.03f
+                            else -> 1f
+                        },
+                        animationSpec = tween(durationMillis = 120),
+                        label = "CreatorNameScale"
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/N-dev-Mada"))
-                                    try {
-                                        context.startActivity(intent)
-                                    } catch (e: Exception) {
-                                        Toast.makeText(context, "Impossible d'ouvrir le navigateur : https://github.com/N-dev-Mada", Toast.LENGTH_SHORT).show()
-                                    }
+                                .size(76.dp)
+                                .graphicsLayer {
+                                    scaleX = avatarScale
+                                    scaleY = avatarScale
                                 }
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(appColors.paidText, MaterialTheme.colorScheme.primary)
+                                    )
+                                )
+                                .clickable(
+                                    interactionSource = avatarInteraction,
+                                    indication = ripple(),
+                                    role = Role.Button,
+                                    onClickLabel = "Ouvrir le profil GitHub de N-dev-Mada",
+                                    onClick = openCreatorGithub
+                                )
+                                .padding(2.5.dp)
+                                .testTag("creator_avatar_link"),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.img_avatar_ndev_1790677090108),
-                                    contentDescription = "Avatar de N-dev-Mada",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(52.dp)
-                                        .clip(CircleShape)
-                                        .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                                )
-
-                                Spacer(modifier = Modifier.width(12.dp))
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "N-dev-Mada",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "github.com/N-dev-Mada",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = "Concepteur & Développeur de Hitrosa",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                                    )
-                                }
-
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                    contentDescription = "Ouvrir GitHub",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                            Image(
+                                painter = painterResource(id = R.drawable.img_avatar_ndev_1790677090108),
+                                contentDescription = "Avatar de N-dev-Mada (Ouvrir GitHub)",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                            )
                         }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .graphicsLayer {
+                                    scaleX = nameScale
+                                    scaleY = nameScale
+                                }
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (nameHovered || namePressed) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
+                                .clickable(
+                                    interactionSource = nameInteraction,
+                                    indication = ripple(),
+                                    role = Role.Button,
+                                    onClickLabel = "Ouvrir le GitHub N-dev-Mada",
+                                    onClick = openCreatorGithub
+                                )
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                .testTag("creator_name_link"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "N-dev-Mada",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (nameHovered || namePressed) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(2.dp))
+
+                        CreatorTypewriterText()
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Surface(
+                            color = appColors.paidContainer,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, appColors.paidText.copy(alpha = 0.25f))
+                        ) {
+                            Text(
+                                text = "Made in Madagascar 🇲🇬",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appColors.onPaidContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                         Spacer(modifier = Modifier.height(10.dp))
 
                         Text(
-                            text = "Hitrosa v1.0.0 • 100% Hors-ligne • Registre Sécurisé SHA-256",
+                            text = "Hitrosa v1.0.0 • Hors-ligne",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -890,60 +1143,70 @@ fun SettingsScreen(
         }
     }
 
-    // Modal Dialog: Définir / Modifier le Code PIN
+    // Modal Dialog épuré : Définir / Modifier le Code PIN (4 à 6 chiffres)
     if (showPinDialog) {
+        val isValidPinLength = newPinInput.length in 4..6
         AlertDialog(
             onDismissRequest = { showPinDialog = false },
             title = {
                 Text(
-                    text = "Code PIN à 4 chiffres",
+                    text = "Code PIN",
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Saisissez un code secret à 4 chiffres pour protéger l'accès à la caisse.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
                     OutlinedTextField(
                         value = newPinInput,
                         onValueChange = {
-                            if (it.length <= 4 && it.all { char -> char.isDigit() }) {
+                            if (it.length <= 6 && it.all { char -> char.isDigit() }) {
                                 newPinInput = it
                                 pinError = null
                             }
                         },
-                        label = { Text("Nouveau Code PIN (4 chiffres)") },
+                        label = { Text("Code (4 à 6 chiffres)") },
+                        trailingIcon = {
+                            Text(
+                                text = "${newPinInput.length}/6",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isValidPinLength) appColors.paidText else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(end = 12.dp)
+                            )
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_pin_input")
                     )
 
                     OutlinedTextField(
                         value = confirmPinInput,
                         onValueChange = {
-                            if (it.length <= 4 && it.all { char -> char.isDigit() }) {
+                            if (it.length <= 6 && it.all { char -> char.isDigit() }) {
                                 confirmPinInput = it
                                 pinError = null
                             }
                         },
-                        label = { Text("Confirmer le Code PIN") },
+                        label = { Text("Confirmer") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_pin_confirm_input")
                     )
 
                     if (pinError != null) {
                         Text(
                             text = pinError!!,
-                            color = CreditRed,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Bold
+                            color = appColors.creditText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.testTag("settings_pin_error")
                         )
                     }
                 }
@@ -951,19 +1214,20 @@ fun SettingsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        if (newPinInput.length != 4) {
-                            pinError = "Le code PIN doit comporter exactement 4 chiffres"
+                        if (newPinInput.length !in 4..6 || !newPinInput.all { it.isDigit() }) {
+                            pinError = "4 à 6 chiffres requis"
                             return@Button
                         }
                         if (newPinInput != confirmPinInput) {
-                            pinError = "Les deux codes saisis ne correspondent pas"
+                            pinError = "Codes différents"
                             return@Button
                         }
                         viewModel.setSecurityPin(newPinInput)
                         showPinDialog = false
-                        Toast.makeText(context, "Code PIN enregistré avec succès !", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Code PIN enregistré", Toast.LENGTH_SHORT).show()
                     },
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("settings_pin_save_button")
                 ) {
                     Text("Valider")
                 }
@@ -984,16 +1248,16 @@ fun SettingsScreen(
                 Icon(
                     imageVector = Icons.Default.Warning,
                     contentDescription = null,
-                    tint = CreditRed,
+                    tint = appColors.creditText,
                     modifier = Modifier.size(36.dp)
                 )
             },
             title = {
-                Text("Vider entièrement le registre ?", fontWeight = FontWeight.Bold)
+                Text("Effacer toutes les données ?", fontWeight = FontWeight.Bold)
             },
             text = {
                 Text(
-                    text = "Cette action supprimera tous les clients, toutes les dettes et tous les crédits de test pour démarrer à blanc. Cette opération est irréversible.",
+                    text = "Cette action réinitialisera l'application à son état d'usine : clients, crédits, transactions, photos, signatures, logo de la boutique et préférences (nom, téléphone, Facebook, code PIN, biométrie) seront définitivement supprimés. Cette opération est irréversible.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -1004,16 +1268,19 @@ fun SettingsScreen(
                         viewModel.clearAllData {
                             isPurging = false
                             showPurgeConfirmDialog = false
-                            Toast.makeText(context, "Registre vidé avec succès ! Démarrage à blanc.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, "Toutes les données ont été effacées.", Toast.LENGTH_LONG).show()
                             onBack()
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = CreditRed),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = appColors.creditSolid,
+                        contentColor = appColors.onCreditSolid
+                    ),
                     shape = RoundedCornerShape(10.dp),
                     enabled = !isPurging
                 ) {
                     if (isPurging) {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp))
+                        CircularProgressIndicator(color = appColors.onCreditSolid, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Suppression...")
                     } else {
@@ -1029,6 +1296,138 @@ fun SettingsScreen(
                     Text("Annuler")
                 }
             }
+        )
+    }
+
+    // Modal Dialog: Enregistrement du profil facial indépendant Hitrosa
+    if (showFaceEnrollDialog) {
+        FaceScannerDialog(
+            mode = FaceScannerMode.Enroll,
+            onDismiss = { showFaceEnrollDialog = false },
+            onEnrolled = { template ->
+                viewModel.enrollFaceProfile(template)
+                showFaceEnrollDialog = false
+                Toast.makeText(
+                    context,
+                    "Visage Hitrosa enregistré et activé !",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(
+    icon: ImageVector,
+    title: String,
+    modifier: Modifier = Modifier
+) {
+    val accentColor = MaterialTheme.colorScheme.primary
+    val containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.50f)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(containerColor)
+                    .border(1.dp, accentColor.copy(alpha = 0.16f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+
+        HorizontalDivider(
+            modifier = Modifier.padding(top = 12.dp, bottom = 14.dp),
+            thickness = 0.8.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        )
+    }
+}
+
+@Composable
+private fun CreatorTypewriterText(
+    modifier: Modifier = Modifier
+) {
+    val roles = remember {
+        listOf(
+            "Créateur de Hitrosa",
+            "Développeur Full-Stack",
+            "Application Web",
+            "Application Mobile",
+            "Application Desktop"
+        )
+    }
+    var typedText by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        var index = 0
+        while (true) {
+            val target = roles[index]
+            for (i in 1..target.length) {
+                typedText = target.substring(0, i)
+                delay(55L)
+            }
+            delay(1450L)
+            for (i in target.length - 1 downTo 0) {
+                typedText = target.substring(0, i)
+                delay(28L)
+            }
+            delay(260L)
+            index = (index + 1) % roles.size
+        }
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "typewriterCursor")
+    val cursorAlpha by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 520),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "cursorBlink"
+    )
+
+    Row(
+        modifier = modifier
+            .height(22.dp)
+            .testTag("creator_typewriter_text"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = typedText,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = "|",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .padding(start = 1.dp)
+                .alpha(cursorAlpha)
         )
     }
 }

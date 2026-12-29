@@ -64,3 +64,9 @@
 # 6. JSON Export & Backup Models
 # ------------------------------------------------------------------------------
 -keepclassmembers class org.json.** { *; }
+
+# ------------------------------------------------------------------------------
+# 7. AndroidX SplashScreen
+# ------------------------------------------------------------------------------
+-keep class androidx.core.splashscreen.** { *; }
+-dontwarn androidx.core.splashscreen.**

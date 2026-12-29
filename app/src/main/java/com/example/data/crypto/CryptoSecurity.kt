@@ -44,6 +44,28 @@ object CryptoSecurity {
         return "$prefix-$suffix"
     }
 
+    /**
+     * Hache un code PIN via SHA-256 avec sel applicatif pour éviter le stockage en clair.
+     */
+    fun hashPin(pin: String): String {
+        val salted = "Hitrosa::PIN::v1::$pin"
+        val digest = MessageDigest.getInstance("SHA-256")
+        val bytes = digest.digest(salted.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Vérifie un code PIN saisi (4 à 6 chiffres) contre un hash SHA-256 stocké (ou un ancien PIN en clair).
+     */
+    fun verifyPin(inputPin: String, storedValue: String): Boolean {
+        if (inputPin.length !in 4..6 || !inputPin.all { it.isDigit() } || storedValue.isBlank()) return false
+        return if (storedValue.length == 64) {
+            hashPin(inputPin).equals(storedValue, ignoreCase = true)
+        } else {
+            inputPin == storedValue
+        }
+    }
+
     data class AuditBlockResult(
         val index: Int,
         val transaction: TransactionEntity,

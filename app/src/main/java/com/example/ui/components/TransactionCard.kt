@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,17 +26,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,23 +51,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.crypto.CryptoSecurity
+import com.example.data.location.CreditLocationHelper
 import com.example.data.model.TransactionWithItems
-import com.example.ui.theme.CreditRed
-import com.example.ui.theme.CreditRedContainer
-import com.example.ui.theme.CreditRedLight
-import com.example.ui.theme.PaidGreen
-import com.example.ui.theme.PaidGreenContainer
-import com.example.ui.theme.PaidGreenLight
+import com.example.ui.theme.appColors
 import java.io.File
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -76,30 +78,33 @@ fun TransactionCard(
     onShareClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val appColors = MaterialTheme.appColors
     val tx = txWithItems.transaction
     val items = txWithItems.items
     val isCredit = tx.type == "CREDIT"
     val isRemboursement = tx.type == "REMBOURSEMENT"
 
     val primaryColor = when {
-        isCredit -> CreditRed
-        isRemboursement -> PaidGreen
-        else -> Color(0xFF0284C7)
+        isCredit -> appColors.creditText
+        isRemboursement -> appColors.paidText
+        else -> appColors.infoText
     }
 
     val containerBg = when {
-        isCredit -> CreditRedContainer
-        isRemboursement -> PaidGreenContainer
-        else -> Color(0xFFE0F2FE)
+        isCredit -> appColors.creditContainer
+        isRemboursement -> appColors.paidContainer
+        else -> appColors.infoContainer
     }
 
     var expanded by remember { mutableStateOf(false) }
 
-    val dateFormat = SimpleDateFormat("dd/MM/yyyy • HH:mm", Locale.getDefault())
+    val dateFormat = remember { SimpleDateFormat("dd/MM/yyyy • HH:mm", Locale.getDefault()) }
+    val dueFormat = remember { SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()) }
     val dateStr = dateFormat.format(Date(tx.dateCredit))
     val refCode = CryptoSecurity.generateReferenceCode(tx.id, tx.type)
-    val numberFormatter = NumberFormat.getNumberInstance(Locale.FRANCE)
+    val numberFormatter = remember { NumberFormat.getNumberInstance(Locale.FRANCE) }
 
     ElevatedCard(
         modifier = modifier
@@ -200,67 +205,8 @@ fun TransactionCard(
                 }
             }
 
-            // Settlement details for REMBOURSEMENT or Reason note for CREDIT
-            if (isRemboursement) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    color = PaidGreenLight.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Solde avant règlement :",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "${numberFormatter.format(tx.acompteVerse)} $currency",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Mode de règlement :",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = tx.raison ?: "Espèces",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = PaidGreen
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Nouveau solde restant :",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (tx.resteAPayer == 0L) PaidGreen else CreditRed
-                            )
-                            Text(
-                                text = if (tx.resteAPayer == 0L) "0 $currency (Soldé ✅)" else "${numberFormatter.format(tx.resteAPayer)} $currency",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Black,
-                                color = if (tx.resteAPayer == 0L) PaidGreen else CreditRed
-                            )
-                        }
-                    }
-                }
-            } else if (!tx.raison.isNullOrBlank()) {
+            // Reason note for CREDIT / CORRECTION (REMBOURSEMENT details are shown only when expanded)
+            if (!isRemboursement && !tx.raison.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -276,11 +222,11 @@ fun TransactionCard(
                 }
             }
 
-            // Emissaire / Mandataire Banner
-            if (tx.isEmissaire && !tx.emissaireNom.isNullOrBlank()) {
+            // Emissaire / Mandataire Banner (kept hidden on collapsed REMBOURSEMENT)
+            if (!isRemboursement && tx.isEmissaire && !tx.emissaireNom.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Surface(
-                    color = Color(0xFFFEF3C7),
+                    color = appColors.warningContainer,
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Row(
@@ -295,14 +241,14 @@ fun TransactionCard(
                                 modifier = Modifier
                                     .size(26.dp)
                                     .clip(CircleShape)
-                                    .border(1.dp, Color(0xFFD97706), CircleShape)
+                                    .border(1.dp, appColors.warningAccent, CircleShape)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                         }
                         Text(
                             text = "Mandataire : ${tx.emissaireNom} (${tx.emissaireLien ?: "Délégué"})",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFB45309),
+                            color = appColors.onWarningContainer,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -312,10 +258,10 @@ fun TransactionCard(
             // Due Date pill if credit
             if (isCredit && tx.dateRemboursementPrevue != null) {
                 Spacer(modifier = Modifier.height(6.dp))
-                val dueStr = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(tx.dateRemboursementPrevue))
+                val dueStr = dueFormat.format(Date(tx.dateRemboursementPrevue))
                 val isOverdue = tx.dateRemboursementPrevue < System.currentTimeMillis() && tx.resteAPayer > 0
                 Surface(
-                    color = if (isOverdue) CreditRedLight else MaterialTheme.colorScheme.surfaceVariant,
+                    color = if (isOverdue) appColors.creditBadge else MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(6.dp)
                 ) {
                     Row(
@@ -325,14 +271,14 @@ fun TransactionCard(
                         Icon(
                             imageVector = Icons.Default.CalendarMonth,
                             contentDescription = null,
-                            tint = if (isOverdue) CreditRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (isOverdue) appColors.onCreditBadge else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(12.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Échéance : $dueStr",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isOverdue) CreditRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isOverdue) appColors.onCreditBadge else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = if (isOverdue) FontWeight.Bold else FontWeight.Normal
                         )
                     }
@@ -354,6 +300,69 @@ fun TransactionCard(
                         modifier = Modifier.padding(vertical = 8.dp),
                         color = MaterialTheme.colorScheme.outlineVariant
                     )
+
+                    if (isRemboursement) {
+                        Surface(
+                            color = appColors.paidContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("payment_summary_details_${tx.id}")
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Solde avant règlement :",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "${numberFormatter.format(tx.acompteVerse)} $currency",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Mode de règlement :",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = tx.raison ?: "Espèces",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = appColors.paidText
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Nouveau solde restant :",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (tx.resteAPayer == 0L) appColors.paidText else appColors.creditText
+                                    )
+                                    Text(
+                                        text = if (tx.resteAPayer == 0L) "0 $currency (Soldé ✅)" else "${numberFormatter.format(tx.resteAPayer)} $currency",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Black,
+                                        color = if (tx.resteAPayer == 0L) appColors.paidText else appColors.creditText
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     if (items.isNotEmpty()) {
                         Text(
@@ -443,7 +452,7 @@ fun TransactionCard(
                                 .fillMaxWidth()
                                 .height(72.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White)
+                                .background(appColors.signaturePaper)
                                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
                         ) {
                             AsyncImage(
@@ -455,44 +464,141 @@ fun TransactionCard(
                         }
                     }
 
-                    // Cryptographic seal block
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = null,
-                                    tint = PaidGreen,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Scellé Cryptographique SHA-256",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PaidGreen
-                                )
+                    // Geolocation & Timestamp Block (Credits & Payements)
+                    if (isCredit || isRemboursement) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        val hasCoords = tx.locationLatitude != null && tx.locationLongitude != null
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("credit_location_card_${tx.id}")
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.LocationOn,
+                                            contentDescription = null,
+                                            tint = if (hasCoords) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = if (isCredit) "Localisation de l'octroi" else "Localisation du payement",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (hasCoords) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    Text(
+                                        text = dateStr,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("transaction_timestamp_${tx.id}")
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(4.dp))
+
+                                if (hasCoords) {
+                                    val lat = tx.locationLatitude!!
+                                    val lon = tx.locationLongitude!!
+
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    CreditLocationMiniMap(
+                                        latitude = lat,
+                                        longitude = lon,
+                                        accuracyMeters = tx.locationAccuracy,
+                                        locationLabel = tx.locationLabel,
+                                        height = 160.dp,
+                                        onOpenExternalMap = {
+                                            CreditLocationHelper.openInMaps(context, lat, lon, tx.locationLabel)
+                                        },
+                                        testTag = "credit_location_minimap_${tx.id}"
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    Text(
+                                        text = CreditLocationHelper.displayAddressOrFallback(tx.locationLabel),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.testTag("credit_location_address_${tx.id}")
+                                    )
+
+                                    val metaParts = listOfNotNull(
+                                        CreditLocationHelper.formatAccuracy(tx.locationAccuracy)?.let { "Précision $it" },
+                                        CreditLocationHelper.formatCaptureTime(tx.locationCapturedAt)?.let { "Capturée le $it" }
+                                    )
+                                    if (metaParts.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = metaParts.joinToString(" • "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                CreditLocationHelper.copyCoordinates(context, lat, lon)
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("copy_location_button_${tx.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ContentCopy,
+                                                contentDescription = "Copier les coordonnées",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Copier", style = MaterialTheme.typography.labelMedium)
+                                        }
+
+                                        FilledTonalButton(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                CreditLocationHelper.openInMaps(context, lat, lon, tx.locationLabel)
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("open_map_button_${tx.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Map,
+                                                contentDescription = "Ouvrir dans l'application de cartes",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Carte", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = CreditLocationHelper.statusDisplayText(tx.locationStatus),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = "Hash: ${tx.currentHash}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 9.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "Lien: ${tx.previousHash.take(16)}...",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 8.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 }
@@ -517,7 +623,7 @@ fun TransactionCard(
                     )
                     Spacer(modifier = Modifier.width(3.dp))
                     Text(
-                        text = if (expanded) "Masquer les détails" else "Détails & certificat",
+                        text = if (expanded) "Masquer les détails" else "Voir les détails",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MyApplication" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/splash_window_background</item>
+    </style>
+
+    <!-- Pre-Android 12 (API 21-30): standard opaque dark slate AppCompat theme -->
+    <style name="Theme.Hitrosa.Splash" parent="Theme.MyApplication" />
+</resources>

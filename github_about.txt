@@ -1,0 +1,89 @@
+================================================================================
+              CONFIGURATION DU DÉPÔT GITHUB — HITROSA (ABOUT & RELEASES)
+================================================================================
+
+--------------------------------------------------------------------------------
+1. DESCRIPTION DU DÉPÔT (Section "About" - Max 350 caractères)
+--------------------------------------------------------------------------------
+
+Option Principale (Recommandée - Français) :
+📱 Carnet numérique de crédit & registre financier 100% hors-ligne pour commerçants. Signature tactile, photo du mandataire, scellé cryptographique SHA-256 et reçus instantanés. Compatible Android 5.0 à 17.
+
+Option Bilingue (FR / EN court) :
+📒 Carnet de crédit & registre de dettes hors-ligne sécurisé par SHA-256 et signature tactile | Offline-first digital debt ledger with SHA-256 cryptographic proof for local merchants.
+
+Site web / Lien d'accès (Optionnel) :
+https://github.com/N-dev-Mada/Hitrosa/releases/latest
+
+
+--------------------------------------------------------------------------------
+2. TOPICS / SUJETS GITHUB (Sélection de 20 mots-clés normalisés)
+--------------------------------------------------------------------------------
+Copiez-collez ces tags dans la case "Topics" des paramètres du dépôt :
+
+android, kotlin, jetpack-compose, material3, offline-first, room-database, sqlite, sha256, blockchain, financial-ledger, debt-tracker, signature-pad, receipt-generator, biometric-auth, local-storage, bookkeeping, pos, fintech, madagascar, android-app
+
+
+--------------------------------------------------------------------------------
+3. MODÈLE DE RELEASE GITHUB (Publication de l'APK installable)
+--------------------------------------------------------------------------------
+
+Tag version    : v1.0.0
+Release title  : Hitrosa v1.0.0 — Registre de Crédit & Finance Sécurisé
+Target branch  : main
+Fichier joint  : Hitrosa-v1.0.0.apk (ou app-release.apk)
+
+--- [DÉBUT DU TEXTE DE LA RELEASE] ---
+
+## 🚀 Hitrosa v1.0.0 — Première Version Stable
+
+Bienvenue dans la première version officielle de **Hitrosa**, l'application Android moderne conçue pour sécuriser et simplifier la gestion des crédits de proximité (*trosa*) pour les commerçants, grossistes et artisans.
+
+---
+
+### 📦 Fichier d'installation (APK)
+
+| Fichier | Architecture | Taille estimée | Compatibilité |
+| :--- | :--- | :--- | :--- |
+| **`Hitrosa-v1.0.0.apk`** | Universelle (arm64-v8a, armeabi-v7a, x86_64) | ~15 Mo | Android 5.0 (API 21) à Android 17 (API 36+) |
+
+> 📥 **Pour installer :** Téléchargez l'APK ci-dessous sur votre smartphone Android, puis autorisez l'installation depuis cette source si demandé par votre système.
+
+---
+
+### ✨ Fonctionnalités phares
+
+- **100 % Autonome & Hors-Ligne (Offline-First)** : Vos données restent enregistrées localement sur votre appareil (`allowBackup="false"`), sans compte cloud ni connexion internet requise.
+- **Registre Inaltérable (Append-Only)** : Quatre déclencheurs SQLite (`BEFORE UPDATE` / `BEFORE DELETE` sur transactions et lignes) et chaînage SHA-256 empêchant toute altération ou suppression d'historique.
+- **Retrait par Mandataire Sécurisé** : Enregistrement de l'identité et photo obligatoire du porteur (avec demande d'autorisation caméra à l'exécution et sélecteur photo système) lorsqu'un proche retire à crédit pour un tiers.
+- **Signature Tactile Manuscrite** : Émargement numérique direct sur l'écran lors de chaque accord de crédit.
+- **Gestion des Règlements** : Prise en charge des paiements en espèces ou via MVola, contrôle strict des montants, calcul en direct du solde restant et décompte immédiat.
+- **Génération & Partage de Reçus** : Création de reçus structurés (Crédit et Règlement) avec prix unitaires et envoi en un clic (WhatsApp, SMS, etc.).
+- **Protection par Code PIN (SHA-256) & Biométrie** : Code PIN à 4 chiffres haché en SHA-256 via DataStore avec verrouillage atomique au démarrage (sans flash d'écran) et empreinte digitale / reconnaissance faciale.
+- **Sauvegarde Locale & Réinitialisation Usine** : Export certifié au format JSON via `FileProvider` et remise à zéro complète réarmant automatiquement les protections SQLite.
+
+---
+
+### 📱 Compatibilité & Qualité Vérifiée
+
+- **Version minimale** : Android 5.0 Lollipop (API 21)
+- **Version cible / testée** : Android 14, 15, 16 et 17 (API 36+)
+- **Interface** : Jetpack Compose avec adaptation dynamique Material Design 3
+- **Tests automatisés** : Suite QA & sécurité (19/19 tests unitaires et Robolectric/Compose validés : immuabilité SQLite, non-contournement PIN, entrées limites et résistance aux injections)
+
+---
+
+### 🔒 Vérification d'intégrité (Checksum)
+
+Pour vérifier l'authenticité de l'APK téléchargé :
+```bash
+sha256sum Hitrosa-v1.0.0.apk
+```
+
+---
+
+### 🤝 Remarques & Retours
+
+Un problème ou une suggestion ? Ouvrez un ticket dans la section [Issues](https://github.com/N-dev-Mada/Hitrosa/issues) de ce dépôt.
+
+--- [FIN DU TEXTE DE LA RELEASE] ---

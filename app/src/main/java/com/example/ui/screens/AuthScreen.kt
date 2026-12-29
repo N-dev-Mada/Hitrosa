@@ -1,39 +1,37 @@
 package com.example.ui.screens
 
 import android.widget.Toast
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.keyframes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
-import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,38 +46,79 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
-import com.example.ui.theme.CreditRed
-import com.example.ui.theme.PaidGreen
-import com.example.ui.theme.PrimarySlate
+import com.example.R
+import com.example.data.security.BiometricAuthHelper
+import com.example.data.security.FaceRecognitionHelper
+import com.example.ui.components.FaceScannerDialog
+import com.example.ui.components.FaceScannerMode
+import com.example.ui.components.HitrosaScreenTitle
+import com.example.ui.theme.appColors
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
 fun AuthScreen(
-    savedPin: String,
     isPinConfigured: Boolean,
-    isBiometricEnabled: Boolean,
+    pinLength: Int = 4,
+    isFingerprintEnabled: Boolean = false,
+    isFaceAuthEnabled: Boolean = false,
+    faceTemplateSerialized: String = "",
+    onVerifyPin: (String) -> Boolean,
     onAuthenticated: () -> Unit,
     onSetNewPin: (String) -> Unit,
+    onSkipSetup: () -> Unit = onAuthenticated,
+    enableAutoBiometric: Boolean = false,
+    showHeaderLogo: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val activity = context as? FragmentActivity
     val scope = rememberCoroutineScope()
+    val appColors = MaterialTheme.appColors
 
-    var enteredPin by remember { mutableStateOf("") }
-    var confirmPin by remember { mutableStateOf("") }
-    var isSettingUpNewPin by remember { mutableStateOf(!isPinConfigured) }
-    var isConfirmingNewPin by remember { mutableStateOf(false) }
+    var enteredPin by remember(isPinConfigured) { mutableStateOf("") }
+    var confirmPin by remember(isPinConfigured) { mutableStateOf("") }
+    var isSettingUpNewPin by remember(isPinConfigured) { mutableStateOf(!isPinConfigured) }
+    var isConfirmingNewPin by remember(isPinConfigured) { mutableStateOf(false) }
+    var setupPinLength by remember(isPinConfigured) { mutableStateOf(4) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showFaceScanner by remember { mutableStateOf(false) }
+
+    val activePinLength = if (isSettingUpNewPin) setupPinLength else pinLength.coerceIn(4, 6)
+
+    val enrolledFaceTemplate = remember(faceTemplateSerialized) {
+        FaceRecognitionHelper.deserializeTemplate(faceTemplateSerialized)
+    }
+    val canUseFingerprint = remember(isFingerprintEnabled, isSettingUpNewPin, activity) {
+        isFingerprintEnabled && !isSettingUpNewPin && activity != null && BiometricAuthHelper.isAvailable(context)
+    }
+    val canUseIndependentFaceAuth = isFaceAuthEnabled && enrolledFaceTemplate != null && !isSettingUpNewPin
+
+    fun launchSystemFingerprint() {
+        val host = activity ?: return
+        BiometricAuthHelper.authenticate(
+            activity = host,
+            title = "Déverrouiller Hitrosa",
+            subtitle = "Touchez le capteur d'empreinte du téléphone",
+            negativeButtonText = "Utiliser le code PIN",
+            onSuccess = onAuthenticated,
+            onError = { msg ->
+                if (msg.isNotBlank()) {
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
 
     val shakeOffset = remember { Animatable(0f) }
 
@@ -102,61 +141,30 @@ fun AuthScreen(
         }
     }
 
-    fun launchBiometrics() {
-        if (activity == null || !isBiometricEnabled) return
-        try {
-            val biometricManager = BiometricManager.from(context)
-            val authenticators = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
-            } else {
-                BiometricManager.Authenticators.BIOMETRIC_WEAK
+    // Auto-launch native fingerprint first (if enabled), otherwise Hitrosa Face ID scanner
+    var autoTriggered by remember(isPinConfigured) { mutableStateOf(false) }
+    LaunchedEffect(isPinConfigured, canUseFingerprint, canUseIndependentFaceAuth, enableAutoBiometric) {
+        if (enableAutoBiometric && !autoTriggered && isPinConfigured) {
+            when {
+                canUseFingerprint -> {
+                    autoTriggered = true
+                    launchSystemFingerprint()
+                }
+                canUseIndependentFaceAuth -> {
+                    autoTriggered = true
+                    showFaceScanner = true
+                }
             }
-
-            if (biometricManager.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS) {
-                val executor = ContextCompat.getMainExecutor(context)
-                val prompt = BiometricPrompt(
-                    activity,
-                    executor,
-                    object : BiometricPrompt.AuthenticationCallback() {
-                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                            super.onAuthenticationSucceeded(result)
-                            onAuthenticated()
-                        }
-
-                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                            super.onAuthenticationError(errorCode, errString)
-                            // Error or user cancelled, stays on PIN screen
-                        }
-                    }
-                )
-
-                val promptInfo = BiometricPrompt.PromptInfo.Builder()
-                    .setTitle("Authentification Hitrosa")
-                    .setSubtitle("Déverrouillez pour accéder au carnet financier")
-                    .setAllowedAuthenticators(authenticators)
-                    .build()
-
-                prompt.authenticate(promptInfo)
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-
-    // Auto-launch biometric on start if configured
-    LaunchedEffect(isPinConfigured, isBiometricEnabled) {
-        if (isPinConfigured && isBiometricEnabled) {
-            launchBiometrics()
         }
     }
 
     fun onDigitPress(digit: String) {
         errorMessage = null
-        if (enteredPin.length < 4) {
+        if (enteredPin.length < activePinLength) {
             val newPin = enteredPin + digit
             enteredPin = newPin
 
-            if (newPin.length == 4) {
+            if (newPin.length == activePinLength) {
                 if (isSettingUpNewPin) {
                     if (!isConfirmingNewPin) {
                         // Move to confirm stage
@@ -176,8 +184,8 @@ fun AuthScreen(
                         }
                     }
                 } else {
-                    // Check against saved PIN
-                    if (newPin == savedPin) {
+                    // Check against saved PIN hash
+                    if (onVerifyPin(newPin)) {
                         onAuthenticated()
                     } else {
                         errorMessage = "Code PIN incorrect"
@@ -198,56 +206,63 @@ fun AuthScreen(
 
     Surface(
         modifier = modifier.fillMaxSize(),
-        color = PrimarySlate
+        color = MaterialTheme.colorScheme.background
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            // Header Section
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val minViewportHeight = maxHeight
             Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = minViewportHeight)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(top = 40.dp)
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
+                // Header Section
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(top = 24.dp)
+                ) {
                 Box(
                     modifier = Modifier
                         .size(72.dp)
+                        .graphicsLayer { alpha = if (showHeaderLogo) 1f else 0f }
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f)),
+                        .background(appColors.paidContainer)
+                        .border(1.5.dp, appColors.paidText.copy(alpha = 0.28f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Security,
-                        contentDescription = null,
-                        tint = PaidGreen,
-                        modifier = Modifier.size(40.dp)
+                    Image(
+                        painter = painterResource(id = R.drawable.img_hitrosa_logo_1790674724593),
+                        contentDescription = "Logo Hitrosa",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
                     )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                Text(
+                HitrosaScreenTitle(
                     text = "Hitrosa Sécurité",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("auth_header_title")
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))
 
                 val subtitle = when {
-                    isSettingUpNewPin && !isConfirmingNewPin -> "Créez votre code PIN secret à 4 chiffres"
-                    isSettingUpNewPin && isConfirmingNewPin -> "Confirmez votre code PIN à 4 chiffres"
-                    else -> "Saisissez votre code PIN pour déverrouiller"
+                    isSettingUpNewPin && !isConfirmingNewPin -> "Créez votre code PIN secret ($setupPinLength chiffres)"
+                    isSettingUpNewPin && isConfirmingNewPin -> "Confirmez votre code PIN ($setupPinLength chiffres)"
+                    else -> "Saisissez votre code PIN à $activePinLength chiffres pour déverrouiller"
                 }
 
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFF94A3B8),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
             }
@@ -257,20 +272,43 @@ fun AuthScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
             ) {
+                if (isSettingUpNewPin && !isConfirmingNewPin) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(bottom = 16.dp)
+                    ) {
+                        listOf(4, 5, 6).forEach { len ->
+                            FilterChip(
+                                selected = setupPinLength == len,
+                                onClick = {
+                                    setupPinLength = len
+                                    enteredPin = ""
+                                    errorMessage = null
+                                },
+                                label = { Text("$len chiffres") },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("auth_pin_length_$len")
+                            )
+                        }
+                    }
+                }
+
+                val dotSize = if (activePinLength > 4) 17.dp else 20.dp
+                val dotSpacing = if (activePinLength > 4) 14.dp else 18.dp
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(dotSpacing),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    repeat(4) { index ->
+                    repeat(activePinLength) { index ->
                         val isFilled = index < enteredPin.length
                         Box(
                             modifier = Modifier
-                                .size(20.dp)
+                                .size(dotSize)
                                 .clip(CircleShape)
-                                .background(if (isFilled) PaidGreen else Color.Transparent)
+                                .background(if (isFilled) appColors.paidText else Color.Transparent)
                                 .border(
                                     width = 2.dp,
-                                    color = if (isFilled) PaidGreen else Color(0xFF64748B),
+                                    color = if (isFilled) appColors.paidText else MaterialTheme.colorScheme.outline,
                                     shape = CircleShape
                                 )
                         )
@@ -281,9 +319,11 @@ fun AuthScreen(
                     Text(
                         text = errorMessage.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
-                        color = CreditRed,
+                        color = appColors.creditText,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(top = 16.dp)
+                        modifier = Modifier
+                            .padding(top = 16.dp)
+                            .testTag("auth_error_message")
                     )
                 }
             }
@@ -295,6 +335,36 @@ fun AuthScreen(
                     .padding(bottom = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                if (canUseFingerprint && canUseIndependentFaceAuth) {
+                    Surface(
+                        onClick = { showFaceScanner = true },
+                        shape = RoundedCornerShape(999.dp),
+                        color = appColors.paidContainer,
+                        modifier = Modifier
+                            .padding(bottom = 12.dp)
+                            .testTag("auth_face_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_face_id),
+                                contentDescription = "Reconnaissance faciale Hitrosa",
+                                tint = appColors.paidText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Reconnaissance faciale",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appColors.onPaidContainer
+                            )
+                        }
+                    }
+                }
+
                 val keys = listOf(
                     listOf("1", "2", "3"),
                     listOf("4", "5", "6"),
@@ -312,20 +382,44 @@ fun AuthScreen(
                         row.forEach { key ->
                             when (key) {
                                 "BIO" -> {
-                                    if (isBiometricEnabled && !isSettingUpNewPin) {
-                                        IconButton(
-                                            onClick = { launchBiometrics() },
-                                            modifier = Modifier.size(68.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Fingerprint,
-                                                contentDescription = "Biométrie",
-                                                tint = PaidGreen,
-                                                modifier = Modifier.size(34.dp)
-                                            )
+                                    when {
+                                        canUseFingerprint -> {
+                                            IconButton(
+                                                onClick = { launchSystemFingerprint() },
+                                                modifier = Modifier
+                                                    .size(68.dp)
+                                                    .testTag("auth_fingerprint_button")
+                                            ) {
+                                                Icon(
+                                                    painter = painterResource(id = R.drawable.ic_face_id),
+                                                    contentDescription = "Déverrouiller par biométrie / Face ID",
+                                                    tint = appColors.paidText,
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .testTag("auth_biometric_face_icon")
+                                                )
+                                            }
                                         }
-                                    } else {
-                                        Spacer(modifier = Modifier.size(68.dp))
+                                        canUseIndependentFaceAuth -> {
+                                            IconButton(
+                                                onClick = { showFaceScanner = true },
+                                                modifier = Modifier
+                                                    .size(68.dp)
+                                                    .testTag("auth_face_button")
+                                            ) {
+                                                Icon(
+                                                    painter = painterResource(id = R.drawable.ic_face_id),
+                                                    contentDescription = "Reconnaissance faciale Hitrosa",
+                                                    tint = appColors.paidText,
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .testTag("auth_biometric_face_icon")
+                                                )
+                                            }
+                                        }
+                                        else -> {
+                                            Spacer(modifier = Modifier.size(68.dp))
+                                        }
                                     }
                                 }
 
@@ -337,7 +431,7 @@ fun AuthScreen(
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.Backspace,
                                             contentDescription = "Effacer",
-                                            tint = Color.White,
+                                            tint = MaterialTheme.colorScheme.onBackground,
                                             modifier = Modifier.size(26.dp)
                                         )
                                     }
@@ -348,7 +442,9 @@ fun AuthScreen(
                                         modifier = Modifier
                                             .size(68.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFF1E293B))
+                                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                            .testTag("pin_key_$key")
                                             .clickable { onDigitPress(key) },
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -356,7 +452,7 @@ fun AuthScreen(
                                             text = key,
                                             style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -365,18 +461,33 @@ fun AuthScreen(
                     }
                 }
 
-                // First time skip option if user wants to set it up later
-                if (isSettingUpNewPin) {
+                // First time skip option only if PIN has never been configured
+                if (!isPinConfigured && isSettingUpNewPin) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    TextButton(onClick = { onAuthenticated() }) {
+                    TextButton(
+                        onClick = onSkipSetup,
+                        modifier = Modifier.testTag("auth_skip_button")
+                    ) {
                         Text(
                             text = "Configurer plus tard (Passer)",
-                            color = Color(0xFF94A3B8),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
                 }
             }
         }
+        }
+    }
+
+    if (showFaceScanner && enrolledFaceTemplate != null) {
+        FaceScannerDialog(
+            mode = FaceScannerMode.Verify(enrolledTemplate = enrolledFaceTemplate),
+            onDismiss = { showFaceScanner = false },
+            onVerified = {
+                showFaceScanner = false
+                onAuthenticated()
+            }
+        )
     }
 }

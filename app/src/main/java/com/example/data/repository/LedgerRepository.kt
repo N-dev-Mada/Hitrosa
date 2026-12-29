@@ -3,6 +3,8 @@ package com.example.data.repository
 import androidx.room.withTransaction
 import com.example.data.crypto.CryptoSecurity
 import com.example.data.db.AppDatabase
+import com.example.data.location.CreditLocationData
+import com.example.data.location.CreditLocationHelper
 import com.example.data.model.Client
 import com.example.data.model.ClientWithBalance
 import com.example.data.model.TransactionEntity
@@ -116,9 +118,13 @@ class LedgerRepository(private val database: AppDatabase) {
         emissaireLien: String? = null,
         emissaireTelephone: String? = null,
         emissaireConfirmation: String? = null,
-        emissairePhotoUri: String? = null
+        emissairePhotoUri: String? = null,
+        locationData: CreditLocationData? = null
     ): TransactionEntity {
         return database.withTransaction {
+            require(grandTotal > 0L) { "Le montant total du crédit doit être strictement positif." }
+            val effectiveAcompte = acompteVerse.coerceIn(0L, grandTotal)
+
             val lastTx = transactionDao.getLastTransaction()
             val previousHash = lastTx?.currentHash ?: CryptoSecurity.GENESIS_HASH
 
@@ -133,10 +139,10 @@ class LedgerRepository(private val database: AppDatabase) {
                 emissairePhotoUri = if (isEmissaire) emissairePhotoUri else null
             )
 
-            val resteAPayer = maxOf(0L, grandTotal - acompteVerse)
+            val resteAPayer = maxOf(0L, grandTotal - effectiveAcompte)
             val statutPaiement = when {
                 resteAPayer == 0L -> "SOLDE"
-                acompteVerse > 0L -> "PARTIEL"
+                effectiveAcompte > 0L -> "PARTIEL"
                 else -> "NON_PAYE"
             }
 
@@ -147,7 +153,7 @@ class LedgerRepository(private val database: AppDatabase) {
                 dateCredit = dateCredit,
                 dateRemboursementPrevue = dateRemboursementPrevue,
                 grandTotal = grandTotal,
-                acompteVerse = acompteVerse,
+                acompteVerse = effectiveAcompte,
                 resteAPayer = resteAPayer,
                 raison = raison,
                 signatureUri = signatureUri,
@@ -160,22 +166,34 @@ class LedgerRepository(private val database: AppDatabase) {
                 emissaireTelephone = emissaireTelephone,
                 emissaireConfirmation = emissaireConfirmation,
                 emissairePhotoUri = emissairePhotoUri,
+                locationLatitude = locationData?.latitude,
+                locationLongitude = locationData?.longitude,
+                locationAccuracy = locationData?.accuracyMeters,
+                locationCapturedAt = locationData?.capturedAt,
+                locationLabel = locationData?.label,
+                locationStatus = locationData?.status,
                 createdAt = System.currentTimeMillis()
             )
 
             transactionDao.insertTransaction(txEntity)
 
-            val itemEntities = items.map { (designation, priceQty) ->
+            val itemEntities = items.mapNotNull { (designation, priceQty) ->
                 val (pu, qty) = priceQty
-                val totalLigne = (pu * qty).toLong()
-                TransactionItemEntity(
-                    id = UUID.randomUUID().toString(),
-                    transactionId = transactionId,
-                    designation = designation,
-                    prixUnitaire = pu,
-                    quantite = qty,
-                    totalLigne = totalLigne
-                )
+                val safePu = pu.coerceAtLeast(0L)
+                val safeQty = qty.coerceAtLeast(0.0)
+                if (designation.isBlank() || safePu <= 0L || safeQty <= 0.0) {
+                    null
+                } else {
+                    val totalLigne = (safePu * safeQty).toLong()
+                    TransactionItemEntity(
+                        id = UUID.randomUUID().toString(),
+                        transactionId = transactionId,
+                        designation = designation.trim(),
+                        prixUnitaire = safePu,
+                        quantite = safeQty,
+                        totalLigne = totalLigne
+                    )
+                }
             }
 
             if (itemEntities.isNotEmpty()) {
@@ -194,9 +212,12 @@ class LedgerRepository(private val database: AppDatabase) {
         clientId: String,
         montantPaye: Long,
         datePaiement: Long = System.currentTimeMillis(),
-        note: String? = null
+        note: String? = null,
+        locationData: CreditLocationData? = null
     ): TransactionEntity {
         return database.withTransaction {
+            require(montantPaye > 0L) { "Le montant du règlement doit être supérieur à zéro." }
+
             val lastTx = transactionDao.getLastTransaction()
             val previousHash = lastTx?.currentHash ?: CryptoSecurity.GENESIS_HASH
 
@@ -211,8 +232,10 @@ class LedgerRepository(private val database: AppDatabase) {
                 }
             }
             val soldeAvant = maxOf(0L, totalCredits - totalRemboursements)
+            check(soldeAvant > 0L) { "Ce client n'a aucune dette en cours à régler." }
+
             // Impossible de payer plus que la dette
-            val montantEffectif = if (soldeAvant > 0L) minOf(montantPaye, soldeAvant) else montantPaye
+            val montantEffectif = minOf(montantPaye, soldeAvant)
             val soldeApres = maxOf(0L, soldeAvant - montantEffectif)
 
             val transactionId = UUID.randomUUID().toString()
@@ -243,6 +266,12 @@ class LedgerRepository(private val database: AppDatabase) {
                 emissaireLien = null,
                 emissaireTelephone = null,
                 emissaireConfirmation = null,
+                locationLatitude = locationData?.latitude,
+                locationLongitude = locationData?.longitude,
+                locationAccuracy = locationData?.accuracyMeters,
+                locationCapturedAt = locationData?.capturedAt,
+                locationLabel = locationData?.label,
+                locationStatus = locationData?.status,
                 createdAt = System.currentTimeMillis()
             )
 
@@ -269,13 +298,15 @@ class LedgerRepository(private val database: AppDatabase) {
         client: Client,
         transaction: TransactionEntity,
         items: List<TransactionItemEntity>,
-        currency: String = "Ar"
+        currency: String = "Ar",
+        shopFacebook: String = ""
     ): String {
         val dateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
         val dateStr = dateFormat.format(Date(transaction.dateCredit))
         val refCode = CryptoSecurity.generateReferenceCode(transaction.id, transaction.type)
         val shortHash = transaction.currentHash.take(12)
         val cinSection = if (!client.cin.isNullOrBlank()) "CIN : ${client.cin}\n" else ""
+        val facebookLine = if (shopFacebook.isNotBlank()) "Facebook : $shopFacebook\n" else ""
         val numberFormatter = java.text.NumberFormat.getNumberInstance(Locale.FRANCE)
 
         if (transaction.type == "REMBOURSEMENT") {
@@ -284,11 +315,20 @@ class LedgerRepository(private val database: AppDatabase) {
             val restantDu = transaction.resteAPayer
             val modeReglement = transaction.raison?.ifBlank { "Règlement par Espèces" } ?: "Règlement par Espèces"
 
+            val locationSection = if (transaction.locationLatitude != null && transaction.locationLongitude != null) {
+                val coords = CreditLocationHelper.formatCoordinates(
+                    transaction.locationLatitude,
+                    transaction.locationLongitude
+                )
+                val labelPart = transaction.locationLabel?.takeIf { it.isNotBlank() }?.let { "$it • " } ?: ""
+                "📍 Lieu : $labelPart$coords\n"
+            } else ""
+
             return """
 ═══════════════════════════
 🧾 REÇU DE RÈGLEMENT - HITROSA
 Boutique : $shopName
-Réf : $refCode
+${facebookLine}Réf : $refCode
 Date : $dateStr
 ═══════════════════════════
 Client Titulaire : ${client.nomComplet}
@@ -301,11 +341,11 @@ DÉTAIL DE L'OPÉRATION :
 Dette Antérieure  : ${numberFormatter.format(soldeAvant)} $currency
 Montant Réglé     : ${numberFormatter.format(montantRegle)} $currency
 RESTANT DÛ        : ${numberFormatter.format(restantDu)} $currency
-${if (restantDu == 0L) "✅ COMPTE CLIENT TOTALEMENT SOLDÉ\n" else ""}───────────────────────────
-🔒 Sceau SHA-256 : $shortHash...
-Reçu de paiement numérique certifié
+${if (restantDu == 0L) "✅ COMPTE CLIENT TOTALEMENT SOLDÉ\n" else ""}$locationSection───────────────────────────
+Réf. vérification : $shortHash...
+Reçu de paiement numérique Hitrosa
 ═══════════════════════════
-Ce carnet numérique est infalsifiable et fait foi.
+Merci de votre confiance !
 """.trimIndent()
         } else {
             val itemsSection = if (items.isNotEmpty()) {
@@ -336,11 +376,20 @@ ${if (!transaction.emissaireTelephone.isNullOrBlank()) "• Tél. porteur : ${tr
 """
             } else ""
 
+            val locationSection = if (transaction.locationLatitude != null && transaction.locationLongitude != null) {
+                val coords = CreditLocationHelper.formatCoordinates(
+                    transaction.locationLatitude,
+                    transaction.locationLongitude
+                )
+                val labelPart = transaction.locationLabel?.takeIf { it.isNotBlank() }?.let { "$it • " } ?: ""
+                "📍 Lieu : $labelPart$coords\n"
+            } else ""
+
             return """
 ═══════════════════════════
 🧾 REÇU DE CRÉDIT - HITROSA
 Boutique : $shopName
-Réf : $refCode
+${facebookLine}Réf : $refCode
 Date : $dateStr
 ═══════════════════════════
 Client Titulaire : ${client.nomComplet}
@@ -353,11 +402,11 @@ $itemsSection
 Total Facture   : ${numberFormatter.format(transaction.grandTotal)} $currency
 Acompte Versé   : ${numberFormatter.format(transaction.acompteVerse)} $currency
 RESTANT DÛ      : ${numberFormatter.format(transaction.resteAPayer)} $currency
-$echeanceSection───────────────────────────
-🔒 Sceau SHA-256 : $shortHash...
+$echeanceSection$locationSection───────────────────────────
+Réf. vérification : $shortHash...
 ${if (transaction.isEmissaire) "Signature du Porteur Enregistrée" else "Signature Numérique Client Enregistrée"}
 ═══════════════════════════
-Ce carnet numérique est infalsifiable et fait foi.
+Merci de votre confiance !
 """.trimIndent()
         }
     }
@@ -370,11 +419,13 @@ Ce carnet numérique est infalsifiable et fait foi.
         client: Client,
         soldeDu: Long,
         transactions: List<TransactionWithItems>,
-        currency: String = "Ar"
+        currency: String = "Ar",
+        shopFacebook: String = ""
     ): String {
         val dateFormat = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
         val dateToday = dateFormat.format(Date())
         val numberFormatter = java.text.NumberFormat.getNumberInstance(Locale.FRANCE)
+        val facebookLine = if (shopFacebook.isNotBlank()) "Facebook : $shopFacebook\n" else ""
 
         val txLines = transactions.take(10).joinToString("\n") { txWithItems ->
             val tx = txWithItems.transaction
@@ -391,7 +442,7 @@ Ce carnet numérique est infalsifiable et fait foi.
 ═══════════════════════════
 📊 RELEVÉ DE COMPTE CLIENT
 Boutique : $shopName
-Date : $dateToday
+${facebookLine}Date : $dateToday
 ═══════════════════════════
 Client : ${client.nomComplet}
 Tél : ${client.telephone}
@@ -403,7 +454,7 @@ Statut : ${if (soldeDu > 0) "⚠️ EN DETTE" else "✅ COMPTE SOLDÉ"}
 DERNIÈRES OPÉRATIONS :
 $txLines
 ═══════════════════════════
-Registre numérique sécurisé par chaînage SHA-256.
+Carnet numérique Hitrosa.
 Merci de votre confiance !
 """.trimIndent()
     }
@@ -413,13 +464,17 @@ Merci de votre confiance !
      * Supprime toutes les données ajoutées par l'utilisateur et fichiers associés.
      * Notifie Room InvalidationTracker pour que l'interface se mette immédiatement à jour.
      */
-    suspend fun clearAllData(filesDir: java.io.File? = null) = withContext(Dispatchers.IO) {
+    suspend fun clearAllData(
+        filesDir: java.io.File? = null,
+        deleteShopLogo: Boolean = false
+    ) = withContext(Dispatchers.IO) {
         try {
             val db = database.openHelper.writableDatabase
             db.execSQL("PRAGMA foreign_keys = OFF;")
             db.execSQL("DROP TRIGGER IF EXISTS prevent_transaction_delete;")
             db.execSQL("DROP TRIGGER IF EXISTS prevent_transaction_update;")
             db.execSQL("DROP TRIGGER IF EXISTS prevent_items_update;")
+            db.execSQL("DROP TRIGGER IF EXISTS prevent_items_delete;")
             database.clearAllTables()
             db.execSQL(
                 """
@@ -448,12 +503,34 @@ Merci de votre confiance !
                 END;
                 """.trimIndent()
             )
+            db.execSQL(
+                """
+                CREATE TRIGGER IF NOT EXISTS prevent_items_delete
+                BEFORE DELETE ON transaction_items
+                BEGIN
+                    SELECT RAISE(FAIL, 'SÉCURITÉ : Les lignes de facture ne peuvent pas être supprimées !');
+                END;
+                """.trimIndent()
+            )
             db.execSQL("PRAGMA foreign_keys = ON;")
 
-            // Supprime les fichiers images et signatures créés localement
-            filesDir?.listFiles()?.forEach { file ->
-                if (file.isFile && (file.name.endsWith(".png") || file.name.endsWith(".jpg") || file.name.endsWith(".jpeg") || file.name.endsWith(".json"))) {
-                    file.delete()
+            // Supprime les fichiers images, signatures et exports créés localement
+            filesDir?.listFiles()?.forEach { entry ->
+                if (entry.isFile && (entry.name.endsWith(".png") || entry.name.endsWith(".jpg") || entry.name.endsWith(".jpeg") || entry.name.endsWith(".json"))) {
+                    entry.delete()
+                }
+            }
+            java.io.File(filesDir, "signatures").takeIf { it.exists() && it.isDirectory }?.deleteRecursively()
+            val clientsDir = java.io.File(filesDir, "clients")
+            if (clientsDir.exists() && clientsDir.isDirectory) {
+                if (deleteShopLogo) {
+                    clientsDir.deleteRecursively()
+                } else {
+                    clientsDir.listFiles()?.forEach { file ->
+                        if (file.isFile && !file.name.startsWith("shop_logo_")) {
+                            file.delete()
+                        }
+                    }
                 }
             }
         } catch (e: Exception) {

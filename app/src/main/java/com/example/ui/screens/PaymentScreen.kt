@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +26,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
@@ -45,12 +50,15 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,17 +67,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.ui.theme.CreditRed
-import com.example.ui.theme.CreditRedContainer
-import com.example.ui.theme.PaidGreen
-import com.example.ui.theme.PaidGreenContainer
-import com.example.ui.theme.PaidGreenLight
+import com.example.data.location.CreditLocationData
+import com.example.data.location.CreditLocationHelper
+import com.example.ui.components.HitrosaScreenTitle
+import com.example.ui.theme.appColors
 import com.example.ui.viewmodel.CarnetViewModel
+import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -84,12 +93,21 @@ fun PaymentScreen(
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val appColors = MaterialTheme.appColors
 
     val allClients by viewModel.allClientsWithBalances.collectAsStateWithLifecycle()
     val currency by viewModel.currency.collectAsStateWithLifecycle()
 
     var selectedClientId by remember { mutableStateOf(initialClientId ?: allClients.firstOrNull()?.client?.id) }
     var clientDropdownExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialClientId, allClients) {
+        if (initialClientId != null && allClients.any { it.client.id == initialClientId }) {
+            selectedClientId = initialClientId
+        } else if (selectedClientId == null) {
+            selectedClientId = allClients.firstOrNull()?.client?.id
+        }
+    }
 
     val selectedClient = allClients.find { it.client.id == selectedClientId }
     val soldeActuel = selectedClient?.soldeDu ?: 0L
@@ -98,23 +116,125 @@ fun PaymentScreen(
     var selectedMode by remember { mutableStateOf("Espèces") }
     var noteInput by remember { mutableStateOf("Règlement par Espèces") }
     var isSubmitting by remember { mutableStateOf(false) }
+    var showLocationRationaleDialog by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
-    val montantPaye = montantInput.toLongOrNull() ?: 0L
+    val montantPaye = montantInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
     val isExceedingDebt = soldeActuel > 0 && montantPaye > soldeActuel
     val hasNoDebt = soldeActuel <= 0L
     val soldeRestantApres = maxOf(0L, soldeActuel - montantPaye)
     val isFullyCleared = soldeActuel > 0 && montantPaye >= soldeActuel
-    val numberFormatter = NumberFormat.getNumberInstance(Locale.FRANCE)
+    val numberFormatter = remember { NumberFormat.getNumberInstance(Locale.FRANCE) }
+
+    fun launchPaymentSubmission(skipLocation: Boolean = false) {
+        val targetClientId = selectedClientId ?: return
+        if (hasNoDebt || montantPaye <= 0L || isExceedingDebt || isSubmitting) return
+
+        val finalNote = if (selectedMode == "Autre" && noteInput.isNotBlank()) {
+            "Règlement par ${noteInput.trim()}"
+        } else {
+            noteInput.ifBlank { "Règlement par Espèces" }
+        }
+
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        isSubmitting = true
+        scope.launch {
+            val capturedLocation = if (skipLocation) {
+                CreditLocationData(status = CreditLocationHelper.STATUS_PERMISSION_DENIED)
+            } else {
+                try {
+                    CreditLocationHelper.captureCurrentLocation(context)
+                } catch (_: Exception) {
+                    CreditLocationData(status = CreditLocationHelper.STATUS_UNAVAILABLE)
+                }
+            }
+
+            viewModel.recordPayment(
+                clientId = targetClientId,
+                montant = montantPaye,
+                note = finalNote,
+                locationData = capturedLocation,
+                onSuccess = {
+                    isSubmitting = false
+                    Toast.makeText(context, "Payement enregistré !", Toast.LENGTH_SHORT).show()
+                    onBack()
+                },
+                onError = { err ->
+                    isSubmitting = false
+                    Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                }
+            )
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        launchPaymentSubmission(skipLocation = false)
+    }
+
+    if (showLocationRationaleDialog) {
+        AlertDialog(
+            onDismissRequest = { showLocationRationaleDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.LocationOn,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(
+                    text = "Localisation du payement",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Hitrosa enregistre la position géographique ainsi que la date et l'heure lors de chaque payement afin de renforcer vos preuves de règlement hors-ligne.\n\nSi vous refusez ou si le GPS est indisponible, le payement sera quand même enregistré.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLocationRationaleDialog = false
+                        locationPermissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    },
+                    modifier = Modifier.testTag("payment_location_rationale_allow_button")
+                ) {
+                    Text("Autoriser")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showLocationRationaleDialog = false
+                        launchPaymentSubmission(skipLocation = true)
+                    },
+                    modifier = Modifier.testTag("payment_location_rationale_skip_button")
+                ) {
+                    Text("Continuer sans localisation")
+                }
+            }
+        )
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = "Enregistrer un Règlement",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                    HitrosaScreenTitle(
+                        text = "Payement",
+                        modifier = Modifier.testTag("payment_screen_title")
                     )
                 },
                 navigationIcon = {
@@ -199,7 +319,7 @@ fun PaymentScreen(
                                                 Text(
                                                     text = "${numberFormatter.format(cwb.soldeDu)} $currency",
                                                     fontWeight = FontWeight.ExtraBold,
-                                                    color = if (cwb.soldeDu > 0) CreditRed else PaidGreen
+                                                    color = if (cwb.soldeDu > 0) appColors.creditText else appColors.paidText
                                                 )
                                             }
                                         },
@@ -215,7 +335,7 @@ fun PaymentScreen(
                         // Current Debt Banner & Quick Solder Action
                         Spacer(modifier = Modifier.height(12.dp))
                         Surface(
-                            color = if (soldeActuel > 0) CreditRedContainer else PaidGreenContainer,
+                            color = if (soldeActuel > 0) appColors.creditContainer else appColors.paidContainer,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -230,13 +350,13 @@ fun PaymentScreen(
                                     Text(
                                         text = "Dette actuelle inscrite au carnet :",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (soldeActuel > 0) appColors.onCreditContainer else appColors.onPaidContainer
                                     )
                                     Text(
                                         text = "${numberFormatter.format(soldeActuel)} $currency",
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Black,
-                                        color = if (soldeActuel > 0) CreditRed else PaidGreen
+                                        color = if (soldeActuel > 0) appColors.creditText else appColors.paidText
                                     )
                                 }
 
@@ -281,7 +401,7 @@ fun PaymentScreen(
 
                         if (hasNoDebt) {
                             Surface(
-                                color = PaidGreenContainer,
+                                color = appColors.paidContainer,
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -289,12 +409,12 @@ fun PaymentScreen(
                                     modifier = Modifier.padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = PaidGreen, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = appColors.paidText, modifier = Modifier.size(20.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "Ce client n'a aucune dette en cours (0 $currency). Aucun règlement n'est nécessaire.",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = PaidGreen,
+                                        color = appColors.onPaidContainer,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -304,7 +424,7 @@ fun PaymentScreen(
 
                         OutlinedTextField(
                             value = montantInput,
-                            onValueChange = { montantInput = it },
+                            onValueChange = { raw -> montantInput = raw.filter { it.isDigit() } },
                             label = { Text("Montant reçu en paiement ($currency) *") },
                             placeholder = { Text("0") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -314,7 +434,7 @@ fun PaymentScreen(
                                 if (isExceedingDebt) {
                                     Text(
                                         text = "⚠️ Règlement supérieur à la dette actuelle (${numberFormatter.format(soldeActuel)} $currency) !",
-                                        color = CreditRed,
+                                        color = appColors.creditText,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -416,7 +536,7 @@ fun PaymentScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.elevatedCardColors(
-                        containerColor = if (isFullyCleared) PaidGreenContainer else MaterialTheme.colorScheme.surface
+                        containerColor = if (isFullyCleared) appColors.paidContainer else MaterialTheme.colorScheme.surface
                     ),
                     elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
                 ) {
@@ -425,7 +545,7 @@ fun PaymentScreen(
                             text = "SIMULATION DU NOUVEAU SOLDE",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = if (isFullyCleared) PaidGreen else MaterialTheme.colorScheme.primary
+                            color = if (isFullyCleared) appColors.onPaidContainer else MaterialTheme.colorScheme.primary
                         )
 
                         Spacer(modifier = Modifier.height(10.dp))
@@ -444,8 +564,8 @@ fun PaymentScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Règlement appliqué :", style = MaterialTheme.typography.bodyMedium, color = PaidGreen)
-                            Text("-${numberFormatter.format(montantPaye)} $currency", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = PaidGreen)
+                            Text("Règlement appliqué :", style = MaterialTheme.typography.bodyMedium, color = appColors.paidText)
+                            Text("-${numberFormatter.format(montantPaye)} $currency", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = appColors.paidText)
                         }
 
                         HorizontalDivider(
@@ -467,7 +587,7 @@ fun PaymentScreen(
                                 text = if (soldeRestantApres == 0L) "COMPTE SOLDÉ (0 $currency)" else "${numberFormatter.format(soldeRestantApres)} $currency",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Black,
-                                color = if (soldeRestantApres == 0L) PaidGreen else CreditRed
+                                color = if (soldeRestantApres == 0L) appColors.paidText else appColors.creditText
                             )
                         }
                     }
@@ -495,41 +615,32 @@ fun PaymentScreen(
                             return@Button
                         }
 
-                        val finalNote = if (selectedMode == "Autre" && noteInput.isNotBlank()) {
-                            "Règlement par ${noteInput.trim()}"
+                        if (CreditLocationHelper.hasAnyLocationPermission(context)) {
+                            launchPaymentSubmission(skipLocation = false)
                         } else {
-                            noteInput.ifBlank { "Règlement par Espèces" }
+                            showLocationRationaleDialog = true
                         }
-
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        isSubmitting = true
-                        viewModel.recordPayment(
-                            clientId = selectedClientId!!,
-                            montant = montantPaye,
-                            note = finalNote,
-                            onSuccess = {
-                                isSubmitting = false
-                                Toast.makeText(context, "Règlement scellé et enregistré !", Toast.LENGTH_SHORT).show()
-                                onBack()
-                            }
-                        )
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = PaidGreen),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = appColors.paidSolid,
+                        contentColor = appColors.onPaidSolid
+                    ),
                     shape = RoundedCornerShape(16.dp),
                     enabled = !isSubmitting && montantPaye > 0L && !isExceedingDebt && !hasNoDebt,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp)
+                        .testTag("submit_payment_button")
                 ) {
                     if (isSubmitting) {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(22.dp))
+                        CircularProgressIndicator(color = appColors.onPaidSolid, modifier = Modifier.size(22.dp))
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Enregistrement scellé...", fontWeight = FontWeight.Bold)
+                        Text("Enregistrement...", fontWeight = FontWeight.Bold)
                     } else {
                         Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Valider le Règlement (Sceller SHA-256)",
+                            text = "Valider",
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )

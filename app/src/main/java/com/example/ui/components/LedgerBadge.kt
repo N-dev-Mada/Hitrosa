@@ -16,10 +16,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.PaidGreen
-import com.example.ui.theme.PaidGreenLight
+import com.example.ui.theme.appColors
 
 @Composable
 fun LedgerBadge(
@@ -28,8 +26,9 @@ fun LedgerBadge(
     hash: String? = null,
     onClick: (() -> Unit)? = null
 ) {
-    val bgColor = if (isValid) PaidGreenLight else Color(0xFFFEE2E2)
-    val contentColor = if (isValid) PaidGreen else Color(0xFFDC2626)
+    val appColors = MaterialTheme.appColors
+    val bgColor = if (isValid) appColors.paidBadge else appColors.creditBadge
+    val contentColor = if (isValid) appColors.onPaidBadge else appColors.onCreditBadge
 
     Row(
         modifier = modifier
@@ -46,7 +45,7 @@ fun LedgerBadge(
             modifier = Modifier.size(13.dp)
         )
         Text(
-            text = if (hash != null) "🔒 SHA-256: ${hash.take(8)}..." else if (isValid) "🔒 Registre Certifié" else "⚠️ Alerte Altération",
+            text = if (isValid) "Registre vérifié" else "⚠️ Alerte Altération",
             style = MaterialTheme.typography.labelSmall,
             color = contentColor,
             modifier = Modifier.padding(start = 4.dp)

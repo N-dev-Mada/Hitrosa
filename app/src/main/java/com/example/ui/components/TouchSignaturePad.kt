@@ -6,6 +6,7 @@ import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
+import androidx.core.graphics.createBitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,10 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Draw
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,12 +35,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -50,10 +50,14 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.PaidGreen
+import com.example.ui.theme.appColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -66,8 +70,11 @@ fun TouchSignaturePad(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val appColors = MaterialTheme.appColors
+    val scope = rememberCoroutineScope()
     val paths = remember { mutableStateListOf<List<Offset>>() }
     var currentPath by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var lastSavedPath by remember { mutableStateOf<String?>(null) }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -106,7 +113,7 @@ fun TouchSignaturePad(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Scellée dans le registre cryptographique",
+                            text = "Enregistrée avec l'opération",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -114,26 +121,30 @@ fun TouchSignaturePad(
                 }
 
                 if (paths.isNotEmpty() || currentPath.isNotEmpty()) {
-                    OutlinedButton(
+                    IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             paths.clear()
                             currentPath = emptyList()
+                            val pathToDelete = lastSavedPath
+                            lastSavedPath = null
                             onSignatureCaptured(null)
+                            if (pathToDelete != null) {
+                                scope.launch(Dispatchers.IO) {
+                                    runCatching { File(pathToDelete).delete() }
+                                }
+                            }
                         },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error
-                        ),
-                        modifier = Modifier.height(36.dp)
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("signature_clear_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Clear,
-                            contentDescription = "Effacer",
-                            modifier = Modifier.size(14.dp)
+                            contentDescription = "Effacer la signature",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
+                            modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Effacer", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -146,10 +157,10 @@ fun TouchSignaturePad(
                     .fillMaxWidth()
                     .height(150.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White)
+                    .background(appColors.signaturePaper)
                     .border(
                         width = 1.dp,
-                        color = if (paths.isNotEmpty()) PaidGreen else MaterialTheme.colorScheme.outlineVariant,
+                        color = if (paths.isNotEmpty()) appColors.paidText else MaterialTheme.colorScheme.outlineVariant,
                         shape = RoundedCornerShape(12.dp)
                     )
             ) {
@@ -157,7 +168,7 @@ fun TouchSignaturePad(
                 Canvas(modifier = Modifier.matchParentSize()) {
                     val yLine = size.height * 0.75f
                     drawLine(
-                        color = Color(0xFFE2E8F0),
+                        color = appColors.signatureGuideLine,
                         start = Offset(24.dp.toPx(), yLine),
                         end = Offset(size.width - 24.dp.toPx(), yLine),
                         strokeWidth = 2.dp.toPx(),
@@ -175,12 +186,12 @@ fun TouchSignaturePad(
                             text = "✍️ Signer au doigt au-dessus de la ligne",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
-                            color = Color(0xFF94A3B8)
+                            color = appColors.signaturePlaceholder
                         )
                         Text(
                             text = "Engagement légal et reconnaissance de dette",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFCBD5E1),
+                            color = appColors.signaturePlaceholderSub,
                             fontSize = 10.sp
                         )
                     }
@@ -203,9 +214,19 @@ fun TouchSignaturePad(
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         paths.add(currentPath)
                                         currentPath = emptyList()
-
-                                        val filePath = savePathsToBitmap(context, paths)
-                                        onSignatureCaptured(filePath)
+                                        val snapshot = paths.toList()
+                                        val previousPath = lastSavedPath
+                                        scope.launch {
+                                            val filePath = withContext(Dispatchers.IO) {
+                                                val created = savePathsToBitmap(context, snapshot)
+                                                if (previousPath != null && previousPath != created) {
+                                                    runCatching { File(previousPath).delete() }
+                                                }
+                                                created
+                                            }
+                                            lastSavedPath = filePath
+                                            onSignatureCaptured(filePath)
+                                        }
                                     }
                                 }
                             )
@@ -222,7 +243,7 @@ fun TouchSignaturePad(
                             }
                             drawPath(
                                 path = composePath,
-                                color = Color(0xFF0F172A),
+                                color = appColors.signatureInk,
                                 style = Stroke(
                                     width = 3.5.dp.toPx(),
                                     cap = StrokeCap.Round,
@@ -242,7 +263,7 @@ fun TouchSignaturePad(
                         }
                         drawPath(
                             path = inProgressPath,
-                            color = Color(0xFF0F172A),
+                            color = appColors.signatureInk,
                             style = Stroke(
                                 width = 3.5.dp.toPx(),
                                 cap = StrokeCap.Round,
@@ -258,10 +279,11 @@ fun TouchSignaturePad(
 
 private fun savePathsToBitmap(context: Context, paths: List<List<Offset>>): String? {
     if (paths.isEmpty()) return null
+    var bitmap: Bitmap? = null
     return try {
         val width = 600
         val height = 300
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap = createBitmap(width, height)
         val canvas = AndroidCanvas(bitmap)
         canvas.drawColor(AndroidColor.WHITE)
 
@@ -307,5 +329,7 @@ private fun savePathsToBitmap(context: Context, paths: List<List<Offset>>): Stri
     } catch (e: Exception) {
         e.printStackTrace()
         null
+    } finally {
+        bitmap?.recycle()
     }
 }
